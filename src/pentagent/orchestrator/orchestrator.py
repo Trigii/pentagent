@@ -122,7 +122,13 @@ class Orchestrator:
             session_mode=settings.session.mode,
         )
         heuristics = HeuristicPlanner(settings, scope)
-        llm_planner = LLMPlanner(llm=planner_llm) if planner_llm else None
+        # Load the editable markdown skill library once and give it to the LLM
+        # planner, so each phase is reasoned about with its playbook in context.
+        from ..skills import load_default_library
+        self.skills = load_default_library()
+        llm_planner = (
+            LLMPlanner(llm=planner_llm, skills=self.skills) if planner_llm else None
+        )
         self.planner = HybridPlanner(heuristics=heuristics, llm_planner=llm_planner)
         self.llm_planner = llm_planner
 

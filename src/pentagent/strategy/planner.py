@@ -24,8 +24,10 @@ from ..llm import LLMClient, LLMMessage
 from ..logging_setup import get_logger
 from ..memory import KnowledgeStore
 from ..prompts.templates import render_planner_prompt, SYSTEM_PROMPT
+from ..skills import SkillLibrary
 from .actions import Action, ActionPriority, _canonical_target
 from .heuristics import HeuristicPlanner
+from .phases import Phase, dominant_phase
 
 
 logger = get_logger(__name__)
@@ -79,6 +81,25 @@ def _dedupe_by_signature(actions: list[Action], extra_seen: set[str] | None = No
 @dataclass
 class LLMPlanner:
     llm: LLMClient
+    #: Optional skill library. When set, the per-phase pentesting playbook is
+    #: injected into the system prompt so the model reasons like a specialist
+    #: with that phase's know-how. Loaded from editable markdown — tune the
+    #: agent's behaviour by editing text, not code.
+    skills: SkillLibrary | None = None
+
+    def _system_prompt(self, phase: Phase | None) -> str:
+        """Base system prompt, augmented with the active phase's playbook."""
+        if self.skills is None or phase is None:
+            return SYSTEM_PROMPT
+        playbook = self.skills.playbook_for_phase(phase.label)
+        if not playbook:
+            return SYSTEM_PROMPT
+        return (
+            f"{SYSTEM_PROMPT}\n\n"
+            f"--- PLAYBOOK FOR THE CURRENT PHASE ({phase.label}) ---\n"
+            f"Apply this methodology when ranking and proposing actions:\n\n"
+            f"{playbook}"
+        )
 
     def rerank(
         self,
@@ -91,10 +112,11 @@ class LLMPlanner:
             return candidates
         graph = store.snapshot()
         prompt = render_planner_prompt(graph=graph, candidates=candidates, budget=budget)
+        system = self._system_prompt(dominant_phase(candidates))
         try:
             resp = self.llm.chat(
                 [
-                    LLMMessage(role="system", content=SYSTEM_PROMPT),
+                    LLMMessage(role="system", content=system),
                     LLMMessage(role="user", content=prompt),
                 ],
                 expect_json=True,
@@ -180,7 +202,7 @@ class LLMPlanner:
             graph = store.snapshot()
             resp = self.llm.chat(
                 [
-                    LLMMessage(role="system", content=SYSTEM_PROMPT),
+                    LLMMessage(role="system", content=self._system_prompt(Phase.report)),
                     LLMMessage(
                         role="user",
                         content=(
