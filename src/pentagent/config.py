@@ -55,6 +55,12 @@ class SessionConfig(BaseModel):
     # modern laptops where subprocess I/O dominates. Higher values help
     # only if the target and network can sustain them.
     parallel_actions: int = 4
+    # Let the LLM planner end the run when it judges the graph complete
+    # enough to report (ARCHITECTURE §4 "done"). Checked at most once every
+    # `llm_done_every` iterations to bound extra LLM calls. No-op without an
+    # LLM planner.
+    llm_done_check: bool = True
+    llm_done_every: int = 3
 
 
 class SafetyConfig(BaseModel):
