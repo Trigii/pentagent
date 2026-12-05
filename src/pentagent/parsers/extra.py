@@ -237,6 +237,38 @@ def parse_arjun(result: ToolResult, context: dict) -> Observation:
     return obs
 
 
+# -- enum: JS-rendered crawl ---------------------------------------------
+def parse_jscrawl(result: ToolResult, context: dict) -> Observation:
+    """jscrawl JSONL: {url, method, params, source} → endpoints (+ hosts)."""
+    obs = Observation(raw_excerpt=result.stdout[:2000])
+    webapp_id = context.get("webapp_id")
+    seen: set[tuple[str, str]] = set()
+    seen_host: set[str] = set()
+    for d in _iter_json_lines(result.stdout):
+        url = d.get("url")
+        if not url:
+            continue
+        parsed = urlparse(str(url))
+        host = (parsed.hostname or "").lower()
+        if host and host not in seen_host:
+            seen_host.add(host)
+            obs.hosts.append(Host(hostname=host))
+        if webapp_id is None:
+            continue
+        method = str(d.get("method") or "GET").upper()
+        path = parsed.path or "/"
+        key = (method, path)
+        if key in seen:
+            continue
+        seen.add(key)
+        params = d.get("params") if isinstance(d.get("params"), list) else []
+        obs.endpoints.append(
+            Endpoint(webapp_id=webapp_id, method=method, path=path,
+                     params=[str(p) for p in params if p])
+        )
+    return obs
+
+
 # -- exploit: credential brute force -------------------------------------
 _HYDRA_HIT = re.compile(
     r"host:\s*(?P<host>\S+)\s+login:\s*(?P<login>\S+)\s+password:\s*(?P<password>\S+)",

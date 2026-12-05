@@ -42,6 +42,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "pentagent.skills" = ["library/*.md", "agents/*.md"]
+"pentagent.tools" = ["scripts/*.js"]
 
 [tool.ruff]
 line-length = 100

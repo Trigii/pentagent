@@ -17,7 +17,10 @@ the surface enumeration finds.
    framework, CMS, language). Record each fingerprint — it drives which vuln
    checks and exploit classes are worth trying.
 3. **Content discovery.** `ffuf`/`gobuster`/`feroxbuster` for paths; `katana`
-   for crawling links and forms. Seed wordlists with recon's historical URLs.
+   for crawling links and forms. For single-page apps / heavy-JS sites use
+   `jscrawl` (headless-browser rendering) — it finds client-rendered routes and
+   the XHR/fetch API endpoints a static crawler never sees. Seed wordlists with
+   recon's historical URLs.
 4. **Parameter discovery.** Pull parameters from crawled forms, query strings,
    and JS. Every parameter is a potential injection point — capture name,
    method (GET/POST), and where it lands in the response.

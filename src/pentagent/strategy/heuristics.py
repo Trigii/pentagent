@@ -65,6 +65,7 @@ class _State:
     wafw00f_done: set[int] = field(default_factory=set)
     testssl_done: set[int] = field(default_factory=set)
     arjun_done: set[int] = field(default_factory=set)      # endpoint_ids
+    jscrawl_done: set[int] = field(default_factory=set)    # webapp_ids
 
 
 class HeuristicPlanner:
@@ -155,6 +156,9 @@ class HeuristicPlanner:
             elif tool == "arjun":
                 if "endpoint_id" in p:
                     st.arjun_done.add(int(p["endpoint_id"]))
+            elif tool == "jscrawl":
+                if "webapp_id" in p:
+                    st.jscrawl_done.add(int(p["webapp_id"]))
         return st
 
     # ------------------------------------------------------------------
@@ -679,6 +683,15 @@ class HeuristicPlanner:
                     reason=f"TLS configuration audit of {w.base_url}",
                     expected_signal="weak ciphers / protocols / cert issues",
                     priority=ActionPriority.low,
+                ))
+            if cfg.tool("jscrawl").enabled and w.id not in done.jscrawl_done:
+                out.append(Action(
+                    tool="jscrawl",
+                    params={"url": w.base_url, "depth": 2, "webapp_id": w.id},
+                    parser_context={"webapp_id": w.id},
+                    reason=f"JS-rendered crawl of {w.base_url} (SPA routes + XHR endpoints)",
+                    expected_signal="client-rendered endpoints katana/ffuf miss",
+                    priority=ActionPriority.normal,
                 ))
 
         # Parameter discovery on endpoints that have none yet.

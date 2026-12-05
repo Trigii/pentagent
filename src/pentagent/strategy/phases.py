@@ -68,6 +68,7 @@ TOOL_PHASE: dict[str, Phase] = {
     "feroxbuster": Phase.enum,
     "dirsearch": Phase.enum,
     "katana": Phase.enum,
+    "jscrawl": Phase.enum,
     "hakrawler": Phase.enum,
     "whatweb": Phase.enum,
     "wafw00f": Phase.enum,

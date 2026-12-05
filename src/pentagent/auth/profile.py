@@ -83,6 +83,10 @@ class AuthProfile:
             out["flags"] = flags
             if tool == "sqlmap" and cookie_val and not out.get("cookie"):
                 out["cookie"] = cookie_val
+        elif tool == "jscrawl":
+            hdrs = list(out.get("headers") or [])
+            hdrs.extend(f"{k}: {v}" for k, v in pairs)
+            out["headers"] = hdrs
         elif tool == "arjun":
             # arjun takes a single --headers blob, newline-separated.
             flags = list(out.get("flags") or [])
