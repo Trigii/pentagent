@@ -44,22 +44,25 @@ def _sev(word: str) -> Severity:
 
 
 class MisconfigScanner:
-    def __init__(self, *, fetch: FetchFn | None = None, check_cors: bool = True) -> None:
+    def __init__(self, *, fetch: FetchFn | None = None, check_cors: bool = True,
+                 auth_headers: list[tuple[str, str]] | None = None) -> None:
         self.fetch = fetch or _httpx_fetch
         self.check_cors = check_cors
+        self.auth_headers = dict(auth_headers or [])
 
     def scan_webapp(self, *, base_url: str, webapp_id: int) -> list[Finding]:
         """Fetch `base_url`, run the header + CORS checks, return findings
         bound to `webapp_id`. Never raises — network errors yield no findings."""
         try:
-            status, headers, body = self.fetch("GET", base_url, {})
+            status, headers, body = self.fetch("GET", base_url, dict(self.auth_headers))
         except Exception as e:
             logger.debug(f"misconfig fetch failed for {base_url}: {e}")
             return []
         cors_headers: dict | None = None
         if self.check_cors:
             try:
-                _, cors_headers, _ = self.fetch("GET", base_url, {"Origin": _TEST_ORIGIN})
+                _, cors_headers, _ = self.fetch(
+                    "GET", base_url, {**self.auth_headers, "Origin": _TEST_ORIGIN})
             except Exception as e:
                 logger.debug(f"misconfig CORS probe failed for {base_url}: {e}")
                 cors_headers = None
