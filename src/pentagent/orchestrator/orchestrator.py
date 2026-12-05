@@ -647,11 +647,39 @@ class Orchestrator:
                 "report_written",
                 {k: str(v) for k, v in artifacts.items()},
             )
+            artifacts.update(self._run_optic_export())
             return artifacts
         except Exception as e:
             logger.warning(f"[yellow]auto-report failed:[/yellow] {e}")
             self.audit.log("report_error", {"error": str(e)})
             return {}
+
+    def _run_optic_export(self) -> dict[str, Path]:
+        """Pull OPTIC's own report (same store, with receipts) alongside the
+        pentagent report, so confirmed PoC-backed findings land in one place.
+        No-op without OPTIC; never raises."""
+        if self.optic is None:
+            return {}
+        out: dict[str, Path] = {}
+        ext = {"markdown": "md", "json": "json", "sarif": "sarif"}
+        for fmt in ("markdown", "json", "sarif"):
+            try:
+                content = self.optic.export_report(fmt)
+            except Exception as e:
+                logger.debug(f"optic export_report({fmt}) failed: {e}")
+                continue
+            if not isinstance(content, str) or not content.strip():
+                continue
+            path = self.session_dir / f"optic_report.{ext[fmt]}"
+            try:
+                path.write_text(content)
+                out[f"optic_{fmt}"] = path
+                logger.info(f"[bold cyan]optic report[/bold cyan] {fmt} → {path}")
+            except OSError as e:
+                logger.debug(f"writing optic report {fmt} failed: {e}")
+        if out:
+            self.audit.log("optic_report_written", {k: str(v) for k, v in out.items()})
+        return out
 
     def _severity_breakdown(self) -> dict[str, int]:
         counts = {"critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0}

@@ -228,6 +228,17 @@ def run(
     log_level: str = typer.Option("INFO", "--log-level"),
     dry_run: bool = typer.Option(False, "--dry-run", help="Build orchestrator but do not iterate."),
     no_llm: bool = typer.Option(False, "--no-llm", help="Skip LLM planner; pure heuristics."),
+    optic: bool = typer.Option(
+        None, "--optic/--no-optic",
+        help="Enable/disable OPTIC integration, overriding config optic.enabled. "
+             "When on, HTTP actions are routed through OPTIC as marked PoCs (receipts).",
+    ),
+    auto_send: str = typer.Option(
+        None, "--auto-send",
+        help="OPTIC PoC auto-send policy: 'safe' (idempotent/read PoCs only, "
+             "state-changing ones queued) | 'full' (every in-scope PoC auto-sends, "
+             "still bounded by scope + rate + budget + kill switch). Overrides config.",
+    ),
     resume: Path = typer.Option(
         None,
         "--resume",
@@ -258,6 +269,17 @@ def run(
         console.print(f"[cyan]posture[/cyan] {ctf_desc}")
     if parallel is not None:
         settings.session.parallel_actions = max(1, int(parallel))
+    if optic is not None:
+        settings.optic.enabled = optic
+    if auto_send is not None:
+        if auto_send not in ("safe", "full"):
+            raise typer.BadParameter("--auto-send must be 'safe' or 'full'")
+        settings.optic.send.auto_send = auto_send
+    if settings.optic.enabled:
+        console.print(
+            f"[cyan]optic[/cyan] enabled · transport={settings.optic.transport} · "
+            f"auto_send={settings.optic.send.auto_send}"
+        )
 
     # Pre-flight: each seed target must pass scope
     from .safety import ScopeGuard, ScopeViolation
@@ -570,6 +592,35 @@ def list_tools() -> None:
             f"  [bold]{spec.name:<12}[/bold] binary={spec.binary:<10} "
             f"category={spec.category} modes={spec.supports_modes}"
         )
+
+
+def engage_kill_switch(session_dir: Path, filename: str = "STOP") -> Path:
+    """Create the sender's kill-switch file in a session dir. The running
+    agent's PocSender checks for this file before every send and halts the
+    moment it appears, leaving queued PoCs in OPTIC for review. Returns the
+    path written."""
+    session_dir = Path(session_dir)
+    session_dir.mkdir(parents=True, exist_ok=True)
+    ks = session_dir / filename
+    ks.write_text("stop\n")
+    return ks
+
+
+@app.command("stop")
+def stop(
+    session: Path = typer.Argument(..., help="Session directory of the run to halt."),
+    config: Path = typer.Option("config/config.yaml", "--config", "-c"),
+) -> None:
+    """Engage the kill switch for a running session: halts OPTIC PoC sending
+    immediately. Queued PoCs stay in OPTIC's store for review."""
+    filename = "STOP"
+    if config.exists():
+        try:
+            filename = Settings.load(config).optic.send.kill_switch_file
+        except Exception:
+            pass
+    ks = engage_kill_switch(session, filename)
+    console.print(f"[bold red]kill switch engaged[/bold red] → {ks} (sending will halt)")
 
 
 def main() -> None:  # pragma: no cover

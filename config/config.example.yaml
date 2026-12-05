@@ -92,7 +92,10 @@ optic:
     #                       PoCs are queued in OPTIC for review.
     #            "full"  → every in-scope PoC auto-sends (full autonomy),
     #                       still bounded by scope + rate + budget + kill switch.
-    auto_send: safe
+    # Default here is "full" (no per-action human gate). Autonomy stays
+    # auditable: scope is enforced twice, every send is a receipt, and a
+    # kill switch (`pentagent stop <session>`) halts sending at once.
+    auto_send: full
     proxy_url: http://127.0.0.1:8080     # OPTIC's mitmproxy listener
     default_scheme: https
     max_requests: 500                    # hard per-run request ceiling
