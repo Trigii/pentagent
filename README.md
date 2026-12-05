@@ -142,7 +142,28 @@ External binaries must be on `PATH`: `nmap`, `httpx`, `subfinder`, `amass`,
 simply cannot be scheduled; the executor detects their absence at spawn
 time and logs an `exec_rejected/binary_missing` audit event.
 
-## Minimal usage
+## Quickstart (one command)
+
+The simplest way in — no config files:
+
+```bash
+export ANTHROPIC_API_KEY=sk-ant-...        # optional; without it, heuristics only
+pentagent auto -t https://example.com --i-have-authorization
+```
+
+`auto` builds scope and settings in memory (core tool set enabled) and runs the
+full loop. Add `--profile fast|deep`, `--ctf` (lab/HTB boxes you own), or
+`--no-llm`.
+
+For a repeatable engagement, generate a scope file once, then `run` it:
+
+```bash
+pentagent init-scope -t example.com -t '*.example.com' \
+    --by "Jane (AppSec)" --source "pentest SOW #42"
+pentagent run -s config/scope.yaml -t https://example.com --i-have-authorization
+```
+
+## Minimal usage (full control)
 
 ```bash
 cp config/config.example.yaml config/config.yaml

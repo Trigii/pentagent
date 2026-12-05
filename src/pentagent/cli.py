@@ -197,6 +197,142 @@ def _load(settings_path: Path, scope_path: Path) -> tuple[Settings, Scope]:
     return Settings.load(settings_path), Scope.load(scope_path)
 
 
+# Tools the zero-config `auto` command turns on. Core, broadly-safe set; a
+# missing binary is skipped at runtime, so enabling one you lack is harmless.
+_AUTO_TOOLS = {
+    "subfinder": {"enabled": True}, "httpx": {"enabled": True},
+    "nmap": {"enabled": True}, "ffuf": {"enabled": True},
+    "gobuster": {"enabled": True}, "katana": {"enabled": True},
+    "nuclei": {"enabled": True}, "nikto": {"enabled": True},
+    "waybackurls": {"enabled": True}, "gau": {"enabled": True},
+    "dnsx": {"enabled": True}, "whatweb": {"enabled": True},
+    "wafw00f": {"enabled": True}, "arjun": {"enabled": True},
+    "testssl": {"enabled": True},
+}
+
+
+def _default_settings() -> Settings:
+    """A sensible zero-config Settings: Anthropic+OpenAI providers (keys read
+    from the usual env vars; absent → heuristics-only) and the core tool set
+    enabled. Lets `pentagent auto` run with no config file."""
+    return Settings.model_validate({
+        "llm": {
+            "default": "anthropic",
+            "providers": {
+                "anthropic": {"model": "claude-sonnet-5-5", "api_key_env": "ANTHROPIC_API_KEY"},
+                "openai": {"model": "gpt-4o", "api_key_env": "OPENAI_API_KEY"},
+            },
+        },
+        "tools": _AUTO_TOOLS,
+    })
+
+
+def _write_scope(path: Path, *, program_name: str, authorized_by: str,
+                 authorization_source: str, operator: str, include: list[str],
+                 exclude: list[str], aggressive_opt_in: list[str], notes: str) -> None:
+    import datetime as _dt
+    doc = {
+        "program_name": program_name,
+        "authorized_by": authorized_by,
+        "authorized_on": _dt.date.today().isoformat(),
+        "authorization_source": authorization_source,
+        "operator": operator,
+        "include": include,
+        "exclude": exclude,
+        "aggressive_opt_in": aggressive_opt_in,
+        "notes": notes,
+    }
+    import yaml as _yaml
+    path.write_text(_yaml.safe_dump(doc, sort_keys=False))
+
+
+@app.command("init-scope")
+def init_scope(
+    output: Path = typer.Option("config/scope.yaml", "--output", "-o", help="where to write"),
+    target: list[str] = typer.Option(..., "--target", "-t", help="in-scope target (repeatable)"),
+    name: str = typer.Option("ad-hoc engagement", "--name", help="program / engagement name"),
+    by: str = typer.Option(..., "--by", help="who authorized this (name/role)"),
+    source: str = typer.Option(..., "--source", help="authorization source (contract, email, ticket, platform)"),
+    operator: str = typer.Option("", "--operator", help="who is running the test (defaults to --by)"),
+    exclude: list[str] = typer.Option([], "--exclude", help="out-of-scope target (repeatable)"),
+    aggressive: list[str] = typer.Option([], "--aggressive", help="target that may receive aggressive tools"),
+    notes: str = typer.Option("", "--notes"),
+    force: bool = typer.Option(False, "--force", help="overwrite an existing file"),
+) -> None:
+    """Write a ready-to-use scope file with the required authorization metadata.
+
+    Example:
+      pentagent init-scope -t example.com -t '*.example.com' \\
+        --by "Jane (AppSec)" --source "pentest SOW #42"
+    """
+    if output.exists() and not force:
+        console.print(f"[red]{output} exists; pass --force to overwrite[/red]")
+        raise typer.Exit(code=1)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    _write_scope(
+        output, program_name=name, authorized_by=by, authorization_source=source,
+        operator=operator or by, include=list(target), exclude=list(exclude),
+        aggressive_opt_in=list(aggressive), notes=notes,
+    )
+    console.print(f"[green]wrote scope[/green] → {output}")
+    console.print(f"[dim]include: {', '.join(target)}[/dim]")
+    console.print(f"\nRun it:\n  [cyan]pentagent run -s {output} "
+                  + " ".join(f"-t {t}" for t in target) + " --i-have-authorization[/cyan]")
+
+
+@app.command()
+def auto(
+    target: list[str] = typer.Option(..., "--target", "-t", help="Seed target (URL, host, IP)"),
+    i_have_authorization: bool = typer.Option(
+        False, "--i-have-authorization",
+        help="You attest you have written authorization for all targets."),
+    by: str = typer.Option("operator", "--by", help="who authorized this"),
+    source: str = typer.Option("operator attestation", "--source", help="authorization source"),
+    profile: str = typer.Option("standard", "--profile", help="fast | standard | deep"),
+    ctf: bool = typer.Option(False, "--ctf", help="CTF/lab posture (own boxes / HTB / THM only)"),
+    config: Path = typer.Option(None, "--config", "-c", help="optional config.yaml; defaults are used if omitted"),
+    no_llm: bool = typer.Option(False, "--no-llm", help="heuristics only"),
+) -> None:
+    """One command, no config files: scope the targets and run.
+
+    The simplest way to use pentagent. Builds scope and settings in memory (or
+    loads --config if given), then runs the full loop. For a repeatable
+    engagement, prefer `init-scope` + `run`.
+
+      pentagent auto -t https://example.com --i-have-authorization
+    """
+    console.print(_BANNER, style="bold")
+    configure_logging("INFO")
+    if not i_have_authorization:
+        console.print(
+            "[bold red]refused:[/bold red] pass --i-have-authorization to attest you have "
+            "written permission for every target. pentagent will not run without it.")
+        raise typer.Exit(code=2)
+
+    settings = Settings.load(config) if config and config.exists() else _default_settings()
+    scope_obj = Scope(
+        program_name="ad-hoc (pentagent auto)", authorized_by=by,
+        authorized_on=dt.date.today().isoformat(), authorization_source=source,
+        operator=by, include=list(target),
+    )
+    if ctf:
+        console.print(f"[cyan]posture[/cyan] {_apply_ctf_posture(settings)}")
+    console.print(f"[cyan]profile[/cyan] {_apply_profile(settings, profile)}")
+
+    from .safety import ScopeGuard, ScopeViolation
+    guard = ScopeGuard(scope_obj, deny_private_unless_explicit=settings.safety.deny_private_ranges_unless_explicit)
+    for t in target:
+        try:
+            guard.check(t)
+        except ScopeViolation as e:
+            console.print(f"[bold red]scope rejects {t!r}:[/bold red] {e}")
+            raise typer.Exit(code=3)
+
+    stamp = dt.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    session_dir = Path(settings.output.dir) / f"{stamp}_{secrets.token_hex(3)}"
+    _drive(settings, scope_obj, list(target), session_dir, no_llm=no_llm, dry_run=False)
+
+
 @app.command()
 def run(
     config: Path = typer.Option("config/config.yaml", "--config", "-c"),
@@ -309,7 +445,13 @@ def run(
         session_id = f"{stamp}_{secrets.token_hex(3)}"
         session_dir = Path(settings.output.dir) / session_id
 
-    # LLM for planner & reporter
+    _drive(settings, scope_obj, list(target), session_dir, no_llm=no_llm, dry_run=dry_run)
+
+
+def _drive(settings: Settings, scope_obj: Scope, targets: list[str], session_dir: Path,
+           *, no_llm: bool, dry_run: bool) -> None:
+    """Build the orchestrator, run the session, print the summary and write the
+    report. Shared by `run` and `auto`."""
     planner_llm = None
     if not no_llm:
         try:
@@ -322,7 +464,7 @@ def run(
         scope=scope_obj,
         planner_llm=planner_llm,
         session_dir=session_dir,
-        seed_targets=target,
+        seed_targets=targets,
         parallel_actions=settings.session.parallel_actions,
     )
 
@@ -381,7 +523,7 @@ def run(
         authorized_by=scope_obj.authorized_by or "",
         authorized_on=scope_obj.authorized_on or "",
         operator=scope_obj.operator or "",
-        seed_targets=list(target),
+        seed_targets=list(targets),
         session_mode=settings.session.mode,
     )
     written = reporter.generate(formats=settings.output.report_format)
