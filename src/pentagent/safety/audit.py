@@ -13,16 +13,28 @@ import json
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
+
+from .redact import redact_secrets
 
 _GENESIS = "0" * 64
 
 
 class AuditLog:
-    def __init__(self, path: str | Path) -> None:
+    def __init__(
+        self,
+        path: str | Path,
+        *,
+        redactor: Callable[[dict[str, Any]], dict[str, Any]] | None = redact_secrets,
+    ) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
+        # Scrub auth secrets (bearer/cookie/api-key header values) out of every
+        # payload before it is hashed and written. Pass ``redactor=None`` to
+        # disable (e.g. in tests). Redacting before hashing keeps the chain
+        # self-consistent: what is verified is exactly what was stored.
+        self._redactor = redactor
         self._last_hash = self._recover_last_hash()
 
     @staticmethod
@@ -50,7 +62,12 @@ class AuditLog:
         return last
 
     def log(self, event: str, payload: dict[str, Any]) -> str:
-        """Append an event and return its hash."""
+        """Append an event and return its hash.
+
+        The payload is redacted of auth secrets before hashing and writing.
+        """
+        if self._redactor is not None:
+            payload = self._redactor(payload)
         rec = {
             "ts": time.time(),
             "event": event,
