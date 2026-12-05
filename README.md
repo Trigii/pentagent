@@ -85,7 +85,10 @@ ai-pentest-agent/
     ├── strategy/          — heuristics + LLM planner + actions
     ├── prompts/           — system / planner / analyzer / reporter prompts
     ├── reporting/         — Markdown + JSON report generator
-    └── orchestrator/      — the main loop
+    ├── orchestrator/      — the controller loop
+    ├── optic/             — OPTIC MCP client + PoC sender (receipt path)
+    ├── analyst/           — distils OPTIC evidence (DB1) → knowledge graph (DB2)
+    └── exploit/           — active per-endpoint probe loop (PoCs via OPTIC)
 ```
 
 ## Install
@@ -132,6 +135,58 @@ to deterministic sections (no LLM-written impact/PoC/remediation blocks).
 ```bash
 pentagent verify-audit -s runs/2026-04-18_12-00-00_abc123
 ```
+
+## OPTIC integration (ARTEX mode)
+
+pentagent can route its HTTP actions through [OPTIC](https://github.com/Trigii)
+— a passive-analysis intercepting proxy — so that **every request it makes is a
+proof-of-concept first and a request second**, and nothing it does to the
+target happens off the record. This is the "keeps its receipts" property: each
+action is crafted with OPTIC's `add_poc`, replayed through the proxy carrying an
+`X-Optic-PoC` marker, captured and correlated by OPTIC, and read back for a
+verdict — so OPTIC's store is a complete, replayable log of what the agent did.
+
+```bash
+pentagent run -t https://api.example.com -s config/scope.yaml \
+    --i-have-authorization --mode aggressive \
+    --optic --auto-send full
+```
+
+Enable it in `config.yaml` under `optic:` (see `config/config.example.yaml`) or
+with `--optic` / `--auto-send`. Requires the extra: `pip install pentagent[optic]`,
+plus a running OPTIC MCP server (`transport: http` at `mcp_url`, or `stdio`) and
+its proxy (`send.proxy_url`).
+
+What it adds:
+
+- **Receipt path** — `pentagent/optic/` wraps OPTIC's MCP tools and a `PocSender`
+  that replays each PoC through the proxy under guardrails (scope re-check, rate
+  limit, concurrency cap, per-run request budget, kill switch, marker guarantee).
+- **Two-tier memory** — OPTIC's store is the raw evidence tier (DB1); an
+  **analyst** distils its findings into pentagent's knowledge graph (DB2), which
+  the controller reads each iteration so token cost stays flat as evidence grows.
+- **Controller + specialists** — the loop dispatches each iteration to the
+  specialist that owns the current phase (enumerate / exploit / post-exploit;
+  correlate is the analyst).
+- **Active exploitation** — in `aggressive`/`ctf` mode the exploit specialist
+  runs a per-endpoint probe loop (parameter discovery → marked, non-destructive
+  payloads per vuln class → objective response evaluation), every probe a PoC
+  with a receipt. Confirmed issues are filed in OPTIC and distilled to DB2.
+
+### Autonomy & the kill switch
+
+`auto_send: full` lets the agent send every in-scope PoC with no per-action human
+gate. Autonomy stays bounded and auditable: **scope is enforced twice** (OPTIC
+refuses out-of-scope PoCs at `add_poc`, and the sender re-checks before every
+send), traffic is **rate/budget-limited**, and a **kill switch** halts sending at
+once — either create the kill-switch file in the session dir, or:
+
+```bash
+pentagent stop runs/<session-id>
+```
+
+`auto_send: safe` instead sends only idempotent/read PoCs and queues
+state-changing ones for review.
 
 ## Future extensions
 
