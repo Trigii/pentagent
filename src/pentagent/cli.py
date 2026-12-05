@@ -623,6 +623,67 @@ def stop(
     console.print(f"[bold red]kill switch engaged[/bold red] → {ks} (sending will halt)")
 
 
+@app.command("import-openapi")
+def import_openapi(
+    session: Path = typer.Argument(..., help="session directory (holds knowledge.db)"),
+    spec: str = typer.Argument(..., help="path to an OpenAPI/Swagger spec, or an http(s) URL"),
+    base_url: str = typer.Option("", "--base-url", help="webapp base_url to attach endpoints to"),
+) -> None:
+    """Ingest an OpenAPI/Swagger spec into a session's knowledge graph.
+
+    Materialises every path + method + parameter as an Endpoint ready for
+    parameter-level testing. Attaches to the webapp whose base_url matches
+    --base-url, else the first webapp in the store.
+    """
+    from .api import parse_openapi, to_observation
+    from .memory import KnowledgeStore
+
+    kdb = session / "knowledge.db"
+    if not kdb.exists():
+        console.print(f"[red]no knowledge.db at {kdb}[/red]")
+        raise typer.Exit(code=1)
+
+    if spec.startswith(("http://", "https://")):
+        try:
+            import httpx
+            text = httpx.get(spec, timeout=15.0, verify=False, follow_redirects=True).text
+        except Exception as e:
+            console.print(f"[red]could not fetch spec: {e}[/red]")
+            raise typer.Exit(code=1)
+    else:
+        p = Path(spec)
+        if not p.exists():
+            console.print(f"[red]spec file not found: {p}[/red]")
+            raise typer.Exit(code=1)
+        text = p.read_text()
+
+    try:
+        endpoints = parse_openapi(text)
+    except Exception as e:
+        console.print(f"[red]failed to parse spec: {e}[/red]")
+        raise typer.Exit(code=1)
+    if not endpoints:
+        console.print("[yellow]no endpoints found in spec[/yellow]")
+        raise typer.Exit(code=0)
+
+    store = KnowledgeStore(kdb)
+    try:
+        webapps = store.webapps()
+        target = None
+        if base_url:
+            target = next((w for w in webapps if w.base_url == base_url), None)
+        target = target or (webapps[0] if webapps else None)
+        if target is None or target.id is None:
+            console.print("[red]no webapp in the store to attach endpoints to; "
+                          "run a scan first or pass --base-url[/red]")
+            raise typer.Exit(code=1)
+        counts = store.commit(to_observation(endpoints, target.id))
+    finally:
+        store.close()
+    console.print(f"[green]imported[/green] {len(endpoints)} endpoint(s) "
+                  f"→ {target.base_url} ({counts['endpoints']} committed)")
+
+
 @app.command()
 def skills(
     show: str = typer.Option("", "--show", help="print the full text of a skill/agent by name"),

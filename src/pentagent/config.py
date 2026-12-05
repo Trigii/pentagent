@@ -129,6 +129,14 @@ class OpticConfig(BaseModel):
     send: OpticSendConfig = OpticSendConfig()
 
 
+class MisconfigConfig(BaseModel):
+    """Standalone HTTP-misconfiguration scanning (security headers + CORS).
+    Complements OPTIC; disable it when OPTIC is the traffic source, since
+    OPTIC's passive checks cover the same ground."""
+    enabled: bool = True
+    cors: bool = True
+
+
 class Settings(BaseModel):
     session: SessionConfig = SessionConfig()
     llm: LLMConfig
@@ -137,6 +145,7 @@ class Settings(BaseModel):
     output: OutputConfig = OutputConfig()
     enrichment: EnrichmentConfig = EnrichmentConfig()
     optic: OpticConfig = OpticConfig()
+    misconfig: MisconfigConfig = MisconfigConfig()
 
     @field_validator("tools", mode="before")
     @classmethod

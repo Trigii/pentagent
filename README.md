@@ -93,7 +93,20 @@ ai-pentest-agent/
     ├── analyst/           — distils OPTIC evidence (DB1) → knowledge graph (DB2)
     ├── exploit/           — active per-endpoint probe loop (PoCs via OPTIC)
     ├── postexploit/       — modular post-exploitation (chain confirmed findings)
+    ├── misconfig/         — security-header / CORS / subdomain-takeover checks
+    ├── api/               — OpenAPI/Swagger ingestion → graph endpoints
     └── skills/            — editable markdown playbooks + agent definitions
+```
+
+## Importing an API spec
+
+An exposed OpenAPI/Swagger document is the richest attack-surface map there is.
+Ingest one into a session to materialise every path, method and parameter as a
+testable endpoint:
+
+```
+pentagent import-openapi <session-dir> ./openapi.json
+pentagent import-openapi <session-dir> https://api.example.com/openapi.json
 ```
 
 ## Skills & agents

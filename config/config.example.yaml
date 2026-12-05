@@ -93,6 +93,12 @@ tools:
   hydra:
     enabled: false
 
+# Standalone HTTP-misconfiguration scanning (security headers + CORS +
+# subdomain takeover). Complements OPTIC; auto-skipped when optic.enabled.
+misconfig:
+  enabled: true
+  cors: true
+
 safety:
   per_host_rate_limit_rps: 20
   global_rate_limit_rps: 100
