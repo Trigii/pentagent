@@ -106,8 +106,14 @@ class OpticClient:
     def triage_summary(self) -> Any:
         return self.call("triage_summary")
 
-    def list_findings(self, status: str | None = None, host: str | None = None) -> Any:
-        return self.call("list_findings", status=status, host=host)
+    def list_findings(self, min_severity: str | None = None, host: str | None = None,
+                      status: str | None = None, source: str | None = None,
+                      since_id: int | None = None, in_scope_only: bool | None = None,
+                      limit: int | None = None) -> Any:
+        return self.call(
+            "list_findings", min_severity=min_severity, host=host, status=status,
+            source=source, since_id=since_id, in_scope_only=in_scope_only, limit=limit,
+        )
 
     def get_finding(self, finding_id: int) -> Any:
         return self.call("get_finding", finding_id=finding_id)
