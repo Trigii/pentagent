@@ -34,11 +34,14 @@ class ArjunTool(Tool):
         method = str(params.get("method", "GET")).upper()
         if method in ("GET", "POST", "JSON", "XML"):
             argv.extend(["-m", method])
+        if wordlist := params.get("wordlist"):
+            argv.extend(["-w", str(wordlist)])
+        if chunk := params.get("chunk"):
+            argv.extend(["-c", str(int(chunk))])
         if delay := params.get("delay"):
             argv.extend(["-d", str(delay)])
-        if stable := params.get("stable"):
-            if stable:
-                argv.append("--stable")
+        if params.get("stable"):
+            argv.append("--stable")
         argv.extend(params.get("flags") or [])
         return argv
 

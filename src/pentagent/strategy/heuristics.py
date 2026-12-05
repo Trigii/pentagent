@@ -66,6 +66,7 @@ class _State:
     testssl_done: set[int] = field(default_factory=set)
     arjun_done: set[int] = field(default_factory=set)      # endpoint_ids
     jscrawl_done: set[int] = field(default_factory=set)    # webapp_ids
+    hydra_done: set[tuple] = field(default_factory=set)    # (host_label, port)
 
 
 class HeuristicPlanner:
@@ -159,6 +160,10 @@ class HeuristicPlanner:
             elif tool == "jscrawl":
                 if "webapp_id" in p:
                     st.jscrawl_done.add(int(p["webapp_id"]))
+            elif tool == "hydra":
+                tgt = p.get("target") or p.get("host")
+                if tgt and p.get("port"):
+                    st.hydra_done.add((str(tgt), int(p["port"])))
         return st
 
     # ------------------------------------------------------------------
@@ -558,6 +563,26 @@ class HeuristicPlanner:
                 )
 
         # -----------------------------------------------------------------
+        # 10c. Credential attacks (hydra) on discovered auth services. Gated
+        #   like sqlmap: aggressive/ctf mode + tool enabled; aggressive also
+        #   honours per-target opt-in. Wordlists from config.
+        # -----------------------------------------------------------------
+        if cfg.session.mode in ("aggressive", "ctf") and cfg.tool("hydra").enabled:
+            from .credattack import propose_credential_attacks
+            from .followups import _service_key
+            hcfg = cfg.tool("hydra")
+            cred_actions = propose_credential_attacks(
+                store.services(), hosts, service_key=_service_key, done=done.hydra_done,
+                userlist=hcfg.extras.get("userlist"), passlist=hcfg.extras.get("passlist"),
+                tasks=int(hcfg.extras.get("tasks", 4)),
+            )
+            for a in cred_actions:
+                label = a.params.get("target", "")
+                if cfg.session.mode == "aggressive" and not self._aggressive_opt_in(label):
+                    continue
+                out.append(a)
+
+        # -----------------------------------------------------------------
         # 10b. Broadened tool set (all opt-in via config, default-disabled so
         #      a missing binary never gets proposed). Each adds unique signal:
         #        waybackurls/gau — historical endpoints (passive)
@@ -694,22 +719,33 @@ class HeuristicPlanner:
                     priority=ActionPriority.normal,
                 ))
 
-        # Parameter discovery on endpoints that have none yet.
+        # Parameter discovery. Hunt hidden params on endpoints that have few of
+        # their own — both GET and POST/form endpoints (the latter is where
+        # hidden body params hide). Wordlist/chunk come from config.
         if cfg.tool("arjun").enabled:
+            acfg = cfg.tool("arjun")
+            wordlist = acfg.extras.get("wordlist")
+            chunk = acfg.extras.get("chunk")
             webapps_by_id = {w.id: w for w in webapps if w.id is not None}
             for e in endpoints:
-                if e.id is None or e.id in done.arjun_done or e.params:
+                if e.id is None or e.id in done.arjun_done:
                     continue
+                if len(e.params or []) >= 3:
+                    continue    # already parameter-rich; little to gain
                 w = webapps_by_id.get(e.webapp_id)
                 if not w or not self._in_scope(w.base_url):
                     continue
+                params = {"url": f"{w.base_url}{e.path}", "method": e.method,
+                          "endpoint_id": e.id, "webapp_id": e.webapp_id}
+                if wordlist:
+                    params["wordlist"] = wordlist
+                if chunk:
+                    params["chunk"] = chunk
                 out.append(Action(
-                    tool="arjun",
-                    params={"url": f"{w.base_url}{e.path}", "method": e.method,
-                            "endpoint_id": e.id, "webapp_id": e.webapp_id},
+                    tool="arjun", params=params,
                     parser_context={"webapp_id": e.webapp_id, "path": e.path,
                                     "method": e.method},
-                    reason=f"discover hidden parameters on {e.path}",
+                    reason=f"discover hidden {e.method} parameters on {e.path}",
                     expected_signal="accepted query/body parameter names",
                     priority=ActionPriority.low,
                 ))
