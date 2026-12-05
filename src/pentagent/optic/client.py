@@ -81,11 +81,18 @@ class OpticClient:
         return self.call("optic_status")
 
     def list_flows(self, host: str | None = None, method: str | None = None,
-                   status: int | None = None, limit: int | None = None) -> Any:
-        return self.call("list_flows", host=host, method=method, status=status, limit=limit)
+                   path_contains: str | None = None, status: int | None = None,
+                   in_scope_only: bool | None = None, since_id: int | None = None,
+                   limit: int | None = None) -> Any:
+        # Returns OPTIC's prose listing (one `#<id> …` line per flow).
+        return self.call(
+            "list_flows", host=host, method=method, path_contains=path_contains,
+            status=status, in_scope_only=in_scope_only, since_id=since_id, limit=limit,
+        )
 
-    def get_flow(self, flow_id: int) -> Any:
-        return self.call("get_flow", flow_id=flow_id)
+    def get_flow(self, flow_id: int, max_body_chars: int | None = None) -> Any:
+        # Returns OPTIC's prose rendering (REQUEST / RESPONSE sections).
+        return self.call("get_flow", flow_id=flow_id, max_body_chars=max_body_chars)
 
     def diff_flows(self, flow_id_a: int, flow_id_b: int) -> Any:
         return self.call("diff_flows", flow_id_a=flow_id_a, flow_id_b=flow_id_b)

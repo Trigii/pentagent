@@ -137,6 +137,8 @@ class Orchestrator:
         self.optic = None
         self.sender = None
         self.analyst = None
+        self._exploiter = None
+        self._exploited: set[str] = set()
         self._optic_cursor = 0
         if getattr(settings, "optic", None) and settings.optic.enabled:
             self._init_optic()
@@ -218,6 +220,12 @@ class Orchestrator:
                 audit=self.audit,
             )
             self.analyst = Analyst(store=self.store, optic=self.optic, audit=self.audit)
+            from ..exploit import ActiveExploiter
+            self._exploiter = ActiveExploiter(
+                client=self.optic, sender=self.sender, audit=self.audit,
+                default_scheme=oc.send.default_scheme,
+            )
+            self._exploited: set[str] = set()
             self.audit.log("optic_connected", {
                 "transport": oc.transport, "mcp_url": oc.mcp_url,
                 "auto_send": oc.send.auto_send, "proxy_url": oc.send.proxy_url,
@@ -231,7 +239,7 @@ class Orchestrator:
                 f"[yellow]OPTIC enabled but unavailable; continuing standalone:[/yellow] {e}"
             )
             self.audit.log("optic_unavailable", {"error": str(e)})
-            self.optic = self.sender = self.analyst = None
+            self.optic = self.sender = self.analyst = self._exploiter = None
 
     # ---------------------------------------------------------------- close
     def close(self) -> None:
@@ -502,6 +510,13 @@ class Orchestrator:
                         f"({len(dispatch_pool)} action(s), phase={dominant_phase(candidates).label})"
                     )
 
+                # Exploit specialist + OPTIC wired → run the active per-endpoint
+                # probe loop (PoCs through OPTIC's proxy). Gated to aggressive /
+                # ctf mode like sqlmap; the sender enforces scope/budget/policy.
+                if (active and active.name == "exploit" and self._exploiter is not None
+                        and self.settings.session.mode in ("aggressive", "ctf")):
+                    self._run_active_exploit()
+
                 # Pick a batch of signature-distinct candidates to run in
                 # parallel. Planner already dedupes against the action_log;
                 # this extra pass keeps sibling duplicates from sneaking in
@@ -762,6 +777,55 @@ class Orchestrator:
             self._optic_cursor = max(self._optic_cursor, result.cursor)
         except Exception as e:
             logger.debug(f"analyst distil failed: {e}")
+
+    def _active_exploit_targets(self) -> list[dict]:
+        """Build probe targets from in-scope endpoints not yet probed this
+        session. One target per (host, path) with its known params/method."""
+        from urllib.parse import urlparse
+        webapps_by_id = {w.id: w for w in self.store.webapps() if w.id is not None}
+        targets: list[dict] = []
+        for e in self.store.endpoints():
+            w = webapps_by_id.get(e.webapp_id)
+            if not w:
+                continue
+            host = (urlparse(w.base_url).hostname or "").lower()
+            if not host:
+                continue
+            try:
+                self.scope_guard.check(host, aggressive=True)
+            except ScopeViolation:
+                continue
+            key = f"{host}{e.path}"
+            if key in self._exploited:
+                continue
+            self._exploited.add(key)
+            targets.append({"host": host, "path": e.path, "method": e.method,
+                            "params": list(e.params or [])})
+        return targets
+
+    def _run_active_exploit(self) -> None:
+        """Run the active exploiter over newly-seen in-scope endpoints. All
+        sending is guard-railed inside the sender; on a halt the exploiter is
+        disabled for the rest of the run. Never raises."""
+        if self._exploiter is None:
+            return
+        targets = self._active_exploit_targets()
+        if not targets:
+            return
+        logger.info(f"[bold red]active-exploit[/bold red] probing {len(targets)} endpoint(s)")
+        try:
+            report = self._exploiter.run(targets)
+        except Exception as e:
+            logger.debug(f"active exploit failed: {e}")
+            return
+        if report.confirmed:
+            logger.info(
+                f"[bold red]active-exploit[/bold red] confirmed {report.confirmed} "
+                f"issue(s) across {report.probes_sent} probe(s)"
+            )
+        if report.halted:
+            # Budget or kill switch tripped — stop active sending for the run.
+            self._exploiter = None
 
     def _should_check_done(self) -> bool:
         """Whether to ask the LLM planner if the run is complete this
