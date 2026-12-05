@@ -58,6 +58,13 @@ class _State:
     nuclei_done: set[int] = field(default_factory=set)
     nikto_done: set[int] = field(default_factory=set)
     sqlmap_done: set[int] = field(default_factory=set)
+    # broadened tool set
+    urlfeed_done: set[str] = field(default_factory=set)   # domains hit by waybackurls/gau
+    dnsx_done: set[str] = field(default_factory=set)       # hostnames resolved
+    whatweb_done: set[int] = field(default_factory=set)    # webapp_ids
+    wafw00f_done: set[int] = field(default_factory=set)
+    testssl_done: set[int] = field(default_factory=set)
+    arjun_done: set[int] = field(default_factory=set)      # endpoint_ids
 
 
 class HeuristicPlanner:
@@ -127,6 +134,27 @@ class HeuristicPlanner:
             elif tool == "sqlmap":
                 if "endpoint_id" in p:
                     st.sqlmap_done.add(int(p["endpoint_id"]))
+            elif tool in ("waybackurls", "gau"):
+                dom = str(p.get("domain") or p.get("target") or "")
+                if dom:
+                    st.urlfeed_done.add(dom)
+            elif tool == "dnsx":
+                hs = p.get("hosts") or ([p["host"]] if p.get("host") else [])
+                for h in hs:
+                    if h:
+                        st.dnsx_done.add(str(h).lower())
+            elif tool == "whatweb":
+                if "webapp_id" in p:
+                    st.whatweb_done.add(int(p["webapp_id"]))
+            elif tool == "wafw00f":
+                if "webapp_id" in p:
+                    st.wafw00f_done.add(int(p["webapp_id"]))
+            elif tool == "testssl":
+                if "webapp_id" in p:
+                    st.testssl_done.add(int(p["webapp_id"]))
+            elif tool == "arjun":
+                if "endpoint_id" in p:
+                    st.arjun_done.add(int(p["endpoint_id"]))
         return st
 
     # ------------------------------------------------------------------
@@ -526,6 +554,18 @@ class HeuristicPlanner:
                 )
 
         # -----------------------------------------------------------------
+        # 10b. Broadened tool set (all opt-in via config, default-disabled so
+        #      a missing binary never gets proposed). Each adds unique signal:
+        #        waybackurls/gau — historical endpoints (passive)
+        #        dnsx            — resolve discovered hostnames
+        #        whatweb         — deep tech fingerprint per webapp
+        #        wafw00f         — WAF detection per webapp
+        #        testssl         — TLS audit per https webapp
+        #        arjun           — hidden parameter discovery per endpoint
+        # -----------------------------------------------------------------
+        out.extend(self._propose_extra(done, seed_domains, hosts, webapps, endpoints))
+
+        # -----------------------------------------------------------------
         # 11. Reactive follow-ups from four channels:
         #       (a) finding-driven  — panel/exposure/CVE findings chain
         #                              into tag-targeted nuclei runs.
@@ -574,6 +614,93 @@ class HeuristicPlanner:
         return out
 
     # ------------------------------------------------------------------
+
+    def _propose_extra(self, done, seed_domains, hosts, webapps, endpoints) -> list[Action]:
+        """Candidates for the broadened tool set. Every tool is gated on its
+        config flag (default-disabled), so this is a no-op unless the operator
+        enabled the tool and its binary is present."""
+        cfg = self.settings
+        out: list[Action] = []
+
+        # Historical URL feeds per in-scope seed domain (passive).
+        for feed in ("waybackurls", "gau"):
+            if not cfg.tool(feed).enabled:
+                continue
+            for dom in sorted(seed_domains):
+                if dom in done.urlfeed_done or not self._in_scope(dom):
+                    continue
+                out.append(Action(
+                    tool=feed, params={"domain": dom},
+                    reason=f"historical URLs for {dom} ({feed})",
+                    expected_signal="archived endpoints + parameters",
+                    priority=ActionPriority.normal,
+                ))
+
+        # Resolve discovered hostnames that have no IP yet.
+        if cfg.tool("dnsx").enabled:
+            unresolved = sorted({
+                h.hostname.lower() for h in hosts
+                if h.hostname and not h.ip and self._in_scope(h.hostname)
+                and h.hostname.lower() not in done.dnsx_done
+            })
+            if unresolved:
+                out.append(Action(
+                    tool="dnsx", params={"hosts": unresolved},
+                    reason=f"resolve {len(unresolved)} discovered hostname(s)",
+                    expected_signal="A/AAAA records → live hosts",
+                    priority=ActionPriority.normal,
+                ))
+
+        # Per-webapp fingerprint / WAF / TLS.
+        for w in webapps:
+            if w.id is None or not self._in_scope(w.base_url):
+                continue
+            if cfg.tool("whatweb").enabled and w.id not in done.whatweb_done:
+                out.append(Action(
+                    tool="whatweb", params={"url": w.base_url, "webapp_id": w.id},
+                    parser_context={"webapp_id": w.id},
+                    reason=f"deep tech fingerprint of {w.base_url}",
+                    expected_signal="frameworks / CMS / libraries",
+                    priority=ActionPriority.normal,
+                ))
+            if cfg.tool("wafw00f").enabled and w.id not in done.wafw00f_done:
+                out.append(Action(
+                    tool="wafw00f", params={"url": w.base_url, "webapp_id": w.id},
+                    parser_context={"webapp_id": w.id},
+                    reason=f"WAF detection on {w.base_url}",
+                    expected_signal="WAF vendor (adjusts payload strategy)",
+                    priority=ActionPriority.low,
+                ))
+            if (cfg.tool("testssl").enabled and w.scheme == "https"
+                    and w.id not in done.testssl_done):
+                out.append(Action(
+                    tool="testssl", params={"url": w.base_url, "webapp_id": w.id},
+                    parser_context={"webapp_id": w.id},
+                    reason=f"TLS configuration audit of {w.base_url}",
+                    expected_signal="weak ciphers / protocols / cert issues",
+                    priority=ActionPriority.low,
+                ))
+
+        # Parameter discovery on endpoints that have none yet.
+        if cfg.tool("arjun").enabled:
+            webapps_by_id = {w.id: w for w in webapps if w.id is not None}
+            for e in endpoints:
+                if e.id is None or e.id in done.arjun_done or e.params:
+                    continue
+                w = webapps_by_id.get(e.webapp_id)
+                if not w or not self._in_scope(w.base_url):
+                    continue
+                out.append(Action(
+                    tool="arjun",
+                    params={"url": f"{w.base_url}{e.path}", "method": e.method,
+                            "endpoint_id": e.id, "webapp_id": e.webapp_id},
+                    parser_context={"webapp_id": e.webapp_id, "path": e.path,
+                                    "method": e.method},
+                    reason=f"discover hidden parameters on {e.path}",
+                    expected_signal="accepted query/body parameter names",
+                    priority=ActionPriority.low,
+                ))
+        return out
 
     def _in_scope(self, target: str) -> bool:
         from ..safety.scope import ScopeGuard, ScopeViolation

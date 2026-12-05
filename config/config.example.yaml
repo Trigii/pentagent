@@ -68,6 +68,31 @@ tools:
   katana:
     enabled: true
 
+  # --- broadened tool set (install the binaries to use these) ---
+  # Passive recon (query public archives / DNS, not the target):
+  waybackurls:
+    enabled: true
+  gau:
+    enabled: true
+  dnsx:
+    enabled: true
+  # Enumeration:
+  naabu:
+    enabled: false              # fast port sweep; redundant with nmap by default
+  whatweb:
+    enabled: true
+    aggression: 1
+  wafw00f:
+    enabled: true
+  arjun:
+    enabled: true               # HTTP parameter discovery (low-impact, active)
+  # Vuln:
+  testssl:
+    enabled: true
+  # Exploitation (aggressive + explicit opt-in, like sqlmap):
+  hydra:
+    enabled: false
+
 safety:
   per_host_rate_limit_rps: 20
   global_rate_limit_rps: 100
