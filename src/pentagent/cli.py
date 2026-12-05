@@ -203,6 +203,7 @@ _AUTO_TOOLS = {
     "subfinder": {"enabled": True}, "httpx": {"enabled": True},
     "nmap": {"enabled": True}, "ffuf": {"enabled": True},
     "gobuster": {"enabled": True}, "katana": {"enabled": True},
+    "jscrawl": {"enabled": True},
     "nuclei": {"enabled": True}, "nikto": {"enabled": True},
     "waybackurls": {"enabled": True}, "gau": {"enabled": True},
     "dnsx": {"enabled": True}, "whatweb": {"enabled": True},

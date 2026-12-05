@@ -23,6 +23,7 @@ from . import (  # noqa: F401
     testssl_tool,
     arjun_tool,
     hydra_tool,
+    jscrawl_tool,
 )
 
 __all__ = [

@@ -67,6 +67,8 @@ tools:
     timeout_seconds: 300
   katana:
     enabled: true
+  jscrawl:                      # JS-rendering crawler (needs node + playwright)
+    enabled: true
 
   # --- broadened tool set (install the binaries to use these) ---
   # Passive recon (query public archives / DNS, not the target):

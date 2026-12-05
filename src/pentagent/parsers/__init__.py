@@ -41,6 +41,7 @@ _PARSERS: dict[str, ParserFn] = {
     "testssl": extra_parser.parse_testssl,
     "arjun": extra_parser.parse_arjun,
     "hydra": extra_parser.parse_hydra,
+    "jscrawl": extra_parser.parse_jscrawl,
 }
 
 
