@@ -172,6 +172,15 @@ class Orchestrator:
         # Per-session dedup so we don't re-file the same CVE finding each iter
         self._cve_seen: set[str] = set()
 
+        # Standalone misconfig scanner (security headers + CORS). Skipped when
+        # OPTIC is wired (OPTIC's passive checks cover it) or disabled in config.
+        self._misconfig = None
+        self._misconfig_done: set[int] = set()
+        mc = getattr(settings, "misconfig", None)
+        if mc and mc.enabled and not (getattr(settings, "optic", None) and settings.optic.enabled):
+            from ..misconfig.scanner import MisconfigScanner
+            self._misconfig = MisconfigScanner(check_cors=mc.cors)
+
         # Tools whose binary is missing get marked dead for the rest of the
         # session. Otherwise the planner proposes them every iteration, we
         # burn a thread-pool slot to fail fast, and the log fills with
@@ -570,6 +579,9 @@ class Orchestrator:
                 # this batch. Network failures are absorbed silently.
                 self._run_cve_enrichment()
 
+                # Standalone misconfig scan over newly-discovered webapps.
+                self._run_misconfig()
+
                 # Distil step (the correlate role): when OPTIC is wired, pull
                 # its newly-raised evidence (DB1) into the curated store (DB2)
                 # so the next planner tick sees correlated findings. Returns a
@@ -813,6 +825,29 @@ class Orchestrator:
                     "cache_hits_total": len(self._cve_seen),
                 },
             )
+
+    def _run_misconfig(self) -> None:
+        """Scan in-scope webapps for missing security headers and permissive
+        CORS, committing findings to the graph. Scope-checked, deduped per
+        webapp, best-effort. No-op when disabled or OPTIC is the source."""
+        if self._misconfig is None:
+            return
+        for w in self.store.webapps():
+            if w.id is None or w.id in self._misconfig_done:
+                continue
+            try:
+                self.scope_guard.check(w.base_url)
+            except ScopeViolation:
+                continue
+            self._misconfig_done.add(w.id)
+            try:
+                findings = self._misconfig.scan_webapp(base_url=w.base_url, webapp_id=w.id)
+            except Exception as e:
+                logger.debug(f"misconfig scan failed for {w.base_url}: {e}")
+                continue
+            if findings:
+                self.store.commit(Observation(source_tool="misconfig", findings=findings))
+                logger.info(f"[cyan]misconfig[/cyan] {len(findings)} issue(s) on {w.base_url}")
 
     def _run_analyst_distil(self) -> None:
         """Correlate role: distil OPTIC's raw evidence into the curated
