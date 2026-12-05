@@ -98,6 +98,23 @@ ai-pentest-agent/
     └── skills/            — editable markdown playbooks + agent definitions
 ```
 
+## Authenticated scanning
+
+Give the agent credentials and every tool request *and* every OPTIC probe goes
+out authenticated — so it tests the app as a logged-in user. Set them under
+`auth:` in config (prefer `*_env` for secrets):
+
+```yaml
+auth:
+  bearer_env: PENTAGENT_BEARER       # Authorization: Bearer <token>
+  cookie: "session=abc; csrf=xyz"    # raw Cookie header
+  headers: {"X-Api-Key": "..."}      # any extra headers
+```
+
+The credentials attach to httpx, nuclei, ffuf, gobuster, katana, arjun and
+sqlmap (sqlmap via `--cookie`), and to the active/post-exploitation probes.
+They are kept out of the audit log.
+
 ## Importing an API spec
 
 An exposed OpenAPI/Swagger document is the richest attack-surface map there is.

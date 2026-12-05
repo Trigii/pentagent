@@ -129,6 +129,21 @@ class OpticConfig(BaseModel):
     send: OpticSendConfig = OpticSendConfig()
 
 
+class AuthConfig(BaseModel):
+    """Credentials for authenticated scanning. Everything here is attached to
+    the requests tools make and the PoCs sent through OPTIC, so the agent tests
+    the application as a logged-in user.
+
+    Prefer env vars for secrets: set ``bearer_env`` / ``cookie_env`` to the name
+    of an environment variable rather than putting the token in the file.
+    """
+    headers: dict[str, str] = Field(default_factory=dict)   # literal extra headers
+    cookie: str = ""                                          # raw Cookie header value
+    cookie_env: str | None = None                            # env var holding the cookie
+    bearer: str = ""                                          # Authorization: Bearer <token>
+    bearer_env: str | None = None                            # env var holding the bearer token
+
+
 class MisconfigConfig(BaseModel):
     """Standalone HTTP-misconfiguration scanning (security headers + CORS).
     Complements OPTIC; disable it when OPTIC is the traffic source, since
@@ -146,6 +161,7 @@ class Settings(BaseModel):
     enrichment: EnrichmentConfig = EnrichmentConfig()
     optic: OpticConfig = OpticConfig()
     misconfig: MisconfigConfig = MisconfigConfig()
+    auth: AuthConfig = AuthConfig()
 
     @field_validator("tools", mode="before")
     @classmethod

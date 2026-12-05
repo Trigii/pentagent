@@ -136,6 +136,14 @@ class Orchestrator:
         # that owns the current phase (enumerate / exploit / post-exploit).
         self.team = SpecialistTeam()
 
+        # Authenticated scanning: one credential set, attached to every tool
+        # invocation and every OPTIC probe so the run acts as a logged-in user.
+        from ..auth import AuthProfile
+        self.auth = AuthProfile.from_config(getattr(settings, "auth", None))
+        if self.auth.active:
+            logger.info(f"[cyan]auth[/cyan] authenticated scanning on "
+                        f"({len(self.auth.header_pairs())} header(s))")
+
         # OPTIC integration (optional). When enabled, build the MCP client,
         # the PoC sender, and the analyst that distils OPTIC's evidence (DB1)
         # into this KnowledgeStore (DB2). All best-effort: a connection
@@ -179,7 +187,10 @@ class Orchestrator:
         mc = getattr(settings, "misconfig", None)
         if mc and mc.enabled and not (getattr(settings, "optic", None) and settings.optic.enabled):
             from ..misconfig.scanner import MisconfigScanner
-            self._misconfig = MisconfigScanner(check_cors=mc.cors)
+            self._misconfig = MisconfigScanner(
+                check_cors=mc.cors,
+                auth_headers=self.auth.header_pairs() if self.auth.active else None,
+            )
 
         # Tools whose binary is missing get marked dead for the rest of the
         # session. Otherwise the planner proposes them every iteration, we
@@ -237,15 +248,16 @@ class Orchestrator:
                 audit=self.audit,
             )
             self.analyst = Analyst(store=self.store, optic=self.optic, audit=self.audit)
+            auth_headers = self.auth.header_pairs() if self.auth.active else None
             from ..exploit import ActiveExploiter
             self._exploiter = ActiveExploiter(
                 client=self.optic, sender=self.sender, audit=self.audit,
-                default_scheme=oc.send.default_scheme,
+                default_scheme=oc.send.default_scheme, auth_headers=auth_headers,
             )
             from ..postexploit import PostExploiter
             self._postexploiter = PostExploiter(
                 client=self.optic, sender=self.sender,
-                default_scheme=oc.send.default_scheme,
+                default_scheme=oc.send.default_scheme, auth_headers=auth_headers,
             )
             self._exploited: set[str] = set()
             self.audit.log("optic_connected", {
@@ -948,7 +960,8 @@ class Orchestrator:
         """Execute a single action: exec → parse → commit → return counts.
         Runs inside the thread pool; must not touch orchestrator mutable
         state directly — only the KnowledgeStore (which locks internally)."""
-        result = self.executor.run(action.tool, action.params, timeout=timeout)
+        params = self.auth.apply(action.tool, action.params)
+        result = self.executor.run(action.tool, params, timeout=timeout)
         attack = map_tool(action.tool)
         self.audit.log(
             "iter_summary",

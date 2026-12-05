@@ -93,6 +93,16 @@ tools:
   hydra:
     enabled: false
 
+# Authenticated scanning — attach these to every tool request and OPTIC probe
+# so the agent tests the app as a logged-in user. Prefer *_env for secrets
+# (names of environment variables) over literals in this file.
+auth:
+  headers: {}            # e.g. {"X-Api-Key": "..."}
+  cookie: ""             # raw Cookie header, e.g. "session=abc; csrf=xyz"
+  cookie_env: null       # or the name of an env var holding it
+  bearer: ""             # Authorization: Bearer <token>
+  bearer_env: null       # e.g. "PENTAGENT_BEARER"
+
 # Standalone HTTP-misconfiguration scanning (security headers + CORS +
 # subdomain takeover). Complements OPTIC; auto-skipped when optic.enabled.
 misconfig:
