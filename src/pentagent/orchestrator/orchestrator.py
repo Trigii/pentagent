@@ -138,8 +138,10 @@ class Orchestrator:
         self.sender = None
         self.analyst = None
         self._exploiter = None
+        self._postexploiter = None
         self._exploited: set[str] = set()
         self._optic_cursor = 0
+        self._postexploit_cursor = 0
         if getattr(settings, "optic", None) and settings.optic.enabled:
             self._init_optic()
 
@@ -225,6 +227,11 @@ class Orchestrator:
                 client=self.optic, sender=self.sender, audit=self.audit,
                 default_scheme=oc.send.default_scheme,
             )
+            from ..postexploit import PostExploiter
+            self._postexploiter = PostExploiter(
+                client=self.optic, sender=self.sender,
+                default_scheme=oc.send.default_scheme,
+            )
             self._exploited: set[str] = set()
             self.audit.log("optic_connected", {
                 "transport": oc.transport, "mcp_url": oc.mcp_url,
@@ -240,6 +247,7 @@ class Orchestrator:
             )
             self.audit.log("optic_unavailable", {"error": str(e)})
             self.optic = self.sender = self.analyst = self._exploiter = None
+            self._postexploiter = None
 
     # ---------------------------------------------------------------- close
     def close(self) -> None:
@@ -516,6 +524,11 @@ class Orchestrator:
                 if (active and active.name == "exploit" and self._exploiter is not None
                         and self.settings.session.mode in ("aggressive", "ctf")):
                     self._run_active_exploit()
+                    # Chain confirmed findings into impact (read-only loot
+                    # collection), still on the OPTIC receipt path. Runs in the
+                    # same gate so a vuln confirmed this iteration is escalated
+                    # the next time the exploit specialist is dispatched.
+                    self._run_post_exploit()
 
                 # Pick a batch of signature-distinct candidates to run in
                 # parallel. Planner already dedupes against the action_log;
@@ -854,6 +867,29 @@ class Orchestrator:
         if report.halted:
             # Budget or kill switch tripped — stop active sending for the run.
             self._exploiter = None
+
+    def _run_post_exploit(self) -> None:
+        """Chain OPTIC's confirmed findings into impact via the registered
+        post-exploit modules (read-only loot collection on the receipt path).
+        Incremental via a cursor so each pass only chains new findings. All
+        sending is guard-railed inside the sender; on a halt the post-exploiter
+        is disabled for the rest of the run. Never raises."""
+        if self._postexploiter is None:
+            return
+        try:
+            report = self._postexploiter.run(since_id=self._postexploit_cursor)
+        except Exception as e:
+            logger.debug(f"post-exploit failed: {e}")
+            return
+        self._postexploit_cursor = max(self._postexploit_cursor, report.last_finding_id)
+        if report.loot:
+            logger.info(
+                f"[bold red]post-exploit[/bold red] recovered {len(report.loot)} "
+                f"item(s) from {report.summary()['findings_chained']} finding(s)"
+            )
+            self.audit.log("post_exploit", report.summary())
+        if report.halted:
+            self._postexploiter = None
 
     def _should_check_done(self) -> bool:
         """Whether to ask the LLM planner if the run is complete this
