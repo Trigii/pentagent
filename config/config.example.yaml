@@ -88,12 +88,17 @@ tools:
     enabled: true
   arjun:
     enabled: true               # HTTP parameter discovery (low-impact, active)
+    # wordlist: /usr/share/arjun/db/params.txt   # override param wordlist
+    # chunk: 250
   # Vuln:
   testssl:
     enabled: true
   # Exploitation (aggressive + explicit opt-in, like sqlmap):
   hydra:
-    enabled: false
+    enabled: false              # proposed against discovered SSH/FTP/DB/RDP/... services
+    # userlist: /usr/share/seclists/Usernames/top-usernames-shortlist.txt
+    # passlist: /usr/share/seclists/Passwords/Common-Credentials/10-million-password-list-top-100.txt
+    # tasks: 4                   # parallel tasks (keep low to stay quiet)
 
 # Authenticated scanning — attach these to every tool request and OPTIC probe
 # so the agent tests the app as a logged-in user. Prefer *_env for secrets
