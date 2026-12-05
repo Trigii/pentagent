@@ -37,6 +37,7 @@ from ..safety import AuditLog, RateLimiter, Scope, ScopeGuard
 from ..safety.scope import ScopeViolation
 from ..strategy import Action, HeuristicPlanner, HybridPlanner, LLMPlanner
 from ..strategy.phases import Phase, dominant_phase, phase_of
+from ..strategy.specialists import SpecialistTeam
 from ..knowledge import map_tool
 from ..enrichment import CVEEnricher, enrich_webapps_and_services
 from ..tools import Executor, ExecutionError, default_registry
@@ -123,6 +124,22 @@ class Orchestrator:
         heuristics = HeuristicPlanner(settings, scope)
         llm_planner = LLMPlanner(llm=planner_llm) if planner_llm else None
         self.planner = HybridPlanner(heuristics=heuristics, llm_planner=llm_planner)
+        self.llm_planner = llm_planner
+
+        # The controller dispatches each iteration's batch to the specialist
+        # that owns the current phase (enumerate / exploit / post-exploit).
+        self.team = SpecialistTeam()
+
+        # OPTIC integration (optional). When enabled, build the MCP client,
+        # the PoC sender, and the analyst that distils OPTIC's evidence (DB1)
+        # into this KnowledgeStore (DB2). All best-effort: a connection
+        # failure logs and leaves the run working exactly as standalone.
+        self.optic = None
+        self.sender = None
+        self.analyst = None
+        self._optic_cursor = 0
+        if getattr(settings, "optic", None) and settings.optic.enabled:
+            self._init_optic()
 
         self.budget = SessionBudget(
             max_iterations=settings.session.max_iterations,
@@ -167,9 +184,64 @@ class Orchestrator:
             },
         )
 
+    # ---------------------------------------------------------------- optic
+    def _init_optic(self) -> None:
+        """Best-effort OPTIC wiring. Connects the MCP transport, builds the
+        PoC sender and the analyst. Any failure (no server, missing `mcp`
+        extra) logs and leaves optic/sender/analyst as None so the run
+        continues exactly as a standalone session."""
+        oc = self.settings.optic
+        try:
+            from ..optic import OpticClient, PocSender
+            from ..optic.transport import connect
+            from ..analyst import Analyst
+
+            transport = connect(
+                oc.transport, url=oc.mcp_url,
+                command=oc.stdio_command, args=list(oc.stdio_args),
+            )
+            self._optic_transport = transport
+            self.optic = OpticClient(transport)
+            ks_path = self.session_dir / oc.send.kill_switch_file
+            self.sender = PocSender(
+                client=self.optic,
+                scope_guard=self.scope_guard,
+                rate_limiter=self.rate_limiter,
+                proxy_url=oc.send.proxy_url,
+                default_scheme=oc.send.default_scheme,
+                auto_send=oc.send.auto_send,
+                max_requests=oc.send.max_requests,
+                max_concurrency=oc.send.max_concurrency,
+                kill_switch_path=ks_path,
+                timeout_s=oc.send.timeout_s,
+                verify_tls=oc.send.verify_tls,
+                audit=self.audit,
+            )
+            self.analyst = Analyst(store=self.store, optic=self.optic, audit=self.audit)
+            self.audit.log("optic_connected", {
+                "transport": oc.transport, "mcp_url": oc.mcp_url,
+                "auto_send": oc.send.auto_send, "proxy_url": oc.send.proxy_url,
+            })
+            logger.info(
+                f"[bold green]OPTIC connected[/bold green] "
+                f"({oc.transport}) auto_send={oc.send.auto_send}"
+            )
+        except Exception as e:
+            logger.warning(
+                f"[yellow]OPTIC enabled but unavailable; continuing standalone:[/yellow] {e}"
+            )
+            self.audit.log("optic_unavailable", {"error": str(e)})
+            self.optic = self.sender = self.analyst = None
+
     # ---------------------------------------------------------------- close
     def close(self) -> None:
         self.store.close()
+        t = getattr(self, "_optic_transport", None)
+        if t is not None:
+            try:
+                t.close()
+            except Exception:
+                logger.debug("optic transport close failed", exc_info=True)
 
     # ------------------------------------------------------------ bootstrap
     def _bootstrap_seeds(self) -> None:
@@ -411,6 +483,25 @@ class Orchestrator:
                     )
                     current_phase = dom
 
+                # Controller dispatch: hand this iteration to the specialist
+                # that owns the current (lowest) phase, and draw the batch
+                # only from its claimed actions — so work proceeds
+                # specialist-by-specialist rather than mixing phases. The
+                # full candidate pool still drives phase/stall accounting.
+                active = self.team.active(candidates)
+                dispatch_pool = active.claim(candidates) if active else candidates
+                if active:
+                    self.audit.log(
+                        "specialist_dispatch",
+                        {"specialist": active.name,
+                         "phase": dominant_phase(candidates).label,
+                         "claimed": len(dispatch_pool), "candidates": len(candidates)},
+                    )
+                    logger.info(
+                        f"[bold magenta]dispatch →[/bold magenta] {active.name} "
+                        f"({len(dispatch_pool)} action(s), phase={dominant_phase(candidates).label})"
+                    )
+
                 # Pick a batch of signature-distinct candidates to run in
                 # parallel. Planner already dedupes against the action_log;
                 # this extra pass keeps sibling duplicates from sneaking in
@@ -418,7 +509,7 @@ class Orchestrator:
                 batch: list[Action] = []
                 sigs: set[str] = set()
                 skipped_dead: list[str] = []
-                for a in candidates:
+                for a in dispatch_pool:
                     if len(batch) >= self.parallel_actions:
                         break
                     if a.tool in self._dead_tools:
@@ -445,6 +536,12 @@ class Orchestrator:
                 # this batch. Network failures are absorbed silently.
                 self._run_cve_enrichment()
 
+                # Distil step (the correlate role): when OPTIC is wired, pull
+                # its newly-raised evidence (DB1) into the curated store (DB2)
+                # so the next planner tick sees correlated findings. Returns a
+                # cursor so each pass only ingests new findings.
+                self._run_analyst_distil()
+
                 # Stall detection: compare graph totals before/after.
                 iter_end_total = len(self.store.hosts()) + len(self.store.webapps()) + \
                                  len(self.store.endpoints()) + len(self.store.findings()) + \
@@ -457,6 +554,17 @@ class Orchestrator:
                         break
                 else:
                     stall_counter = 0
+
+                # Let the LLM planner end the run when it judges the graph
+                # complete enough to report (ARCHITECTURE §4). Checked at most
+                # once every `llm_done_every` iterations to bound cost.
+                if self._should_check_done():
+                    done, why = self.llm_planner.is_done(self.store)
+                    if done:
+                        stop_reason = "llm_done"
+                        self.audit.log("llm_done", {"reason": why})
+                        logger.info(f"[bold green]planner done[/bold green] — {why}")
+                        break
 
         except KeyboardInterrupt:
             stop_reason = "user_interrupt"
@@ -643,6 +751,29 @@ class Orchestrator:
                     "cache_hits_total": len(self._cve_seen),
                 },
             )
+
+    def _run_analyst_distil(self) -> None:
+        """Correlate role: distil OPTIC's raw evidence into the curated
+        store. No-op (and never raises) when OPTIC is not wired."""
+        if self.analyst is None:
+            return
+        try:
+            result = self.analyst.distil(since_id=self._optic_cursor)
+            self._optic_cursor = max(self._optic_cursor, result.cursor)
+        except Exception as e:
+            logger.debug(f"analyst distil failed: {e}")
+
+    def _should_check_done(self) -> bool:
+        """Whether to ask the LLM planner if the run is complete this
+        iteration — only with an LLM planner, the flag on, and on the
+        configured cadence."""
+        if self.llm_planner is None:
+            return False
+        sess = self.settings.session
+        if not getattr(sess, "llm_done_check", True):
+            return False
+        every = max(1, int(getattr(sess, "llm_done_every", 3)))
+        return self.budget.iterations % every == 0
 
     def _run_one(self, action: Action, timeout: int) -> dict[str, int]:
         """Execute a single action: exec → parse → commit → return counts.
