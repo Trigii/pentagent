@@ -623,6 +623,32 @@ def stop(
     console.print(f"[bold red]kill switch engaged[/bold red] → {ks} (sending will halt)")
 
 
+@app.command()
+def skills(
+    show: str = typer.Option("", "--show", help="print the full text of a skill/agent by name"),
+) -> None:
+    """List the built-in pentesting skills and agent definitions (editable
+    markdown playbooks the planner reasons with), or print one with --show."""
+    from .skills import load_default_library
+    lib = load_default_library()
+    if show:
+        s = lib.get(show) or lib.agent(show)
+        if s is None:
+            console.print(f"[red]no skill or agent named {show!r}[/red]")
+            console.print(f"[dim]available: {', '.join(lib.names())}[/dim]")
+            raise typer.Exit(code=1)
+        console.print(f"[bold cyan]{s.name}[/bold cyan] ([dim]{s.kind}[/dim])\n")
+        console.print(s.body)
+        return
+    console.print("[bold]Pentesting skills (per-phase playbooks)[/bold]")
+    for s in sorted(lib.skills(), key=lambda x: x.phase):
+        console.print(f"  [cyan]{s.name:<20}[/cyan] [dim]{s.phase:<7}[/dim] {s.description}")
+    console.print("\n[bold]Agents (specialist roles)[/bold]")
+    for a in sorted(lib.agents(), key=lambda x: x.role):
+        console.print(f"  [magenta]{a.role:<14}[/magenta] {a.description}")
+    console.print("\n[dim]pentagent skills --show <name> to read one in full[/dim]")
+
+
 def main() -> None:  # pragma: no cover
     try:
         app()

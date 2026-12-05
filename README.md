@@ -88,7 +88,30 @@ ai-pentest-agent/
     ├── orchestrator/      — the controller loop
     ├── optic/             — OPTIC MCP client + PoC sender (receipt path)
     ├── analyst/           — distils OPTIC evidence (DB1) → knowledge graph (DB2)
-    └── exploit/           — active per-endpoint probe loop (PoCs via OPTIC)
+    ├── exploit/           — active per-endpoint probe loop (PoCs via OPTIC)
+    ├── postexploit/       — modular post-exploitation (chain confirmed findings)
+    └── skills/            — editable markdown playbooks + agent definitions
+```
+
+## Skills & agents
+
+The agent's pentesting know-how lives as **editable markdown**, not hard-coded
+prompts:
+
+- `skills/library/*.md` — one playbook per phase (recon, enumeration,
+  vuln-analysis, web-exploitation, post-exploitation, reporting). The LLM
+  planner is handed the playbook for the phase it's working, so it reasons like
+  a specialist with that methodology in context.
+- `skills/agents/*.md` — a role definition per specialist (controller,
+  enumerate, exploit, post-exploit, correlate).
+
+Each file has optional front matter (`name`, `phase`/`role`, `description`).
+Tune the agent's behaviour by editing text — add a file and it's picked up, no
+code change. Browse them with:
+
+```
+pentagent skills                     # list all
+pentagent skills --show web-exploitation
 ```
 
 ## Install
