@@ -71,6 +71,7 @@ TOOL_PHASE: dict[str, Phase] = {
     "hakrawler": Phase.enum,
     "whatweb": Phase.enum,
     "wafw00f": Phase.enum,
+    "arjun": Phase.enum,
     # Vuln
     "nuclei": Phase.vuln,
     "nikto": Phase.vuln,

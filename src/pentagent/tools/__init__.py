@@ -14,6 +14,15 @@ from . import (  # noqa: F401
     nikto_tool,
     katana_tool,
     amass_tool,
+    dnsx_tool,
+    waybackurls_tool,
+    gau_tool,
+    naabu_tool,
+    whatweb_tool,
+    wafw00f_tool,
+    testssl_tool,
+    arjun_tool,
+    hydra_tool,
 )
 
 __all__ = [

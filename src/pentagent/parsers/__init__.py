@@ -14,6 +14,7 @@ from . import httpx as httpx_parser
 from . import ffuf as ffuf_parser
 from . import nuclei as nuclei_parser
 from . import generic as generic_parser
+from . import extra as extra_parser
 
 
 ParserFn = Callable[[ToolResult, dict], Observation]
@@ -30,6 +31,16 @@ _PARSERS: dict[str, ParserFn] = {
     "katana": generic_parser.parse_katana,
     "nikto": generic_parser.parse_nikto,
     "sqlmap": generic_parser.parse_sqlmap,
+    # broadened tool set
+    "dnsx": extra_parser.parse_dnsx,
+    "waybackurls": extra_parser.parse_url_list,
+    "gau": extra_parser.parse_url_list,
+    "naabu": extra_parser.parse_naabu,
+    "whatweb": extra_parser.parse_whatweb,
+    "wafw00f": extra_parser.parse_wafw00f,
+    "testssl": extra_parser.parse_testssl,
+    "arjun": extra_parser.parse_arjun,
+    "hydra": extra_parser.parse_hydra,
 }
 
 
