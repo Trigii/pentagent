@@ -88,6 +88,41 @@ class EnrichmentConfig(BaseModel):
     cve: CVEEnrichmentConfig = CVEEnrichmentConfig()
 
 
+class OpticSendConfig(BaseModel):
+    """Guardrails for the PoC sender that replays requests through OPTIC.
+
+    ``auto_send`` governs the human gate:
+      - ``safe``: only idempotent, read-style methods (GET/HEAD/OPTIONS)
+        auto-send; state-changing PoCs are left queued in OPTIC for review.
+      - ``full``: every in-scope PoC auto-sends — full autonomy, still
+        bounded by scope, rate, concurrency, the run budget and the kill
+        switch. The operator opts into this up front.
+    """
+    auto_send: Literal["safe", "full"] = "safe"
+    proxy_url: str | None = "http://127.0.0.1:8080"
+    default_scheme: Literal["http", "https"] = "https"
+    max_requests: int = 500
+    max_concurrency: int = 4
+    requests_per_second: int = 10
+    timeout_s: float = 20.0
+    verify_tls: bool = False
+    # A file whose presence halts all sending for the run. Relative paths
+    # resolve against the session dir.
+    kill_switch_file: str = "STOP"
+
+
+class OpticConfig(BaseModel):
+    """OPTIC integration. Disabled by default so pentagent runs standalone
+    exactly as before; enable it to route HTTP actions through OPTIC and
+    keep receipts in its store (DB1)."""
+    enabled: bool = False
+    transport: Literal["http", "stdio"] = "http"
+    mcp_url: str = "http://127.0.0.1:8765/mcp"
+    stdio_command: str = "optic"
+    stdio_args: list[str] = Field(default_factory=lambda: ["mcp"])
+    send: OpticSendConfig = OpticSendConfig()
+
+
 class Settings(BaseModel):
     session: SessionConfig = SessionConfig()
     llm: LLMConfig
@@ -95,6 +130,7 @@ class Settings(BaseModel):
     safety: SafetyConfig = SafetyConfig()
     output: OutputConfig = OutputConfig()
     enrichment: EnrichmentConfig = EnrichmentConfig()
+    optic: OpticConfig = OpticConfig()
 
     @field_validator("tools", mode="before")
     @classmethod

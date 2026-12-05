@@ -77,3 +77,27 @@ safety:
 output:
   dir: ./runs
   report_format: ["markdown", "json"]
+
+optic:
+  # OPTIC integration (github.com/Trigii). Off by default — pentagent runs
+  # standalone unchanged. Enable it to route HTTP actions through OPTIC's
+  # proxy as marked PoCs so every action keeps a receipt in OPTIC's store.
+  enabled: false
+  transport: http                       # "http" (streamable) or "stdio"
+  mcp_url: http://127.0.0.1:8765/mcp     # OPTIC MCP server (http transport)
+  stdio_command: optic                   # spawn command (stdio transport)
+  stdio_args: ["mcp"]
+  send:
+    # auto_send: "safe"  → only GET/HEAD/OPTIONS auto-send; state-changing
+    #                       PoCs are queued in OPTIC for review.
+    #            "full"  → every in-scope PoC auto-sends (full autonomy),
+    #                       still bounded by scope + rate + budget + kill switch.
+    auto_send: safe
+    proxy_url: http://127.0.0.1:8080     # OPTIC's mitmproxy listener
+    default_scheme: https
+    max_requests: 500                    # hard per-run request ceiling
+    max_concurrency: 4
+    requests_per_second: 10
+    timeout_s: 20
+    verify_tls: false
+    kill_switch_file: STOP               # presence of this file halts sending
