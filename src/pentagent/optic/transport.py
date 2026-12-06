@@ -101,13 +101,32 @@ class _PortalTransport:
         self.close()
 
 
+def _resolve_streamable_http_client(module=None):
+    """Return the MCP streamable-HTTP client factory.
+
+    The SDK renamed it between 1.x (``streamablehttp_client``) and 2.x
+    (``streamable_http_client``); accept either so pentagent works across
+    installed SDK versions. ``module`` is injectable for testing.
+    """
+    if module is None:
+        import mcp.client.streamable_http as module
+
+    fn = getattr(module, "streamable_http_client", None) or getattr(module, "streamablehttp_client", None)
+    if fn is None:
+        raise ImportError(
+            "mcp SDK exposes neither streamable_http_client nor streamablehttp_client; "
+            "install a supported mcp version"
+        )
+    return fn
+
+
 def connect_http(url: str = "http://127.0.0.1:8765/mcp") -> _PortalTransport:
     """Connect to OPTIC's streamable-HTTP MCP endpoint."""
     _require_mcp()
-    from mcp.client.streamable_http import streamablehttp_client
+    streamable_http_client = _resolve_streamable_http_client()
 
     t = _PortalTransport()
-    t._open(lambda: streamablehttp_client(url))
+    t._open(lambda: streamable_http_client(url))
     logger.info(f"[bold]optic[/bold] MCP transport connected (http) → {url}")
     return t
 
