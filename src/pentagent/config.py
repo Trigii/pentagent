@@ -24,6 +24,11 @@ class LLMConfig(BaseModel):
     default: str = "anthropic"
     providers: dict[str, LLMProviderConfig]
     routing: dict[str, str] = Field(default_factory=dict)
+    # Optional ordered failover chains of provider names tried after the
+    # primary. `fallbacks` is per-role; `fallback` is the default for roles
+    # without their own. Empty → single-provider behaviour (unchanged).
+    fallbacks: dict[str, list[str]] = Field(default_factory=dict)
+    fallback: list[str] = Field(default_factory=list)
 
     def provider_for(self, role: str) -> LLMProviderConfig:
         name = self.routing.get(role, self.default)
@@ -33,6 +38,19 @@ class LLMConfig(BaseModel):
 
     def provider_name_for(self, role: str) -> str:
         return self.routing.get(role, self.default)
+
+    def chain_for(self, role: str) -> list[str]:
+        """Ordered provider names for a role: primary first, then its fallback
+        chain, de-duplicated and limited to providers that are configured."""
+        chain = [self.provider_name_for(role)]
+        chain.extend(self.fallbacks.get(role, self.fallback))
+        seen: set[str] = set()
+        out: list[str] = []
+        for name in chain:
+            if name in self.providers and name not in seen:
+                seen.add(name)
+                out.append(name)
+        return out
 
 
 class ToolConfig(BaseModel):
