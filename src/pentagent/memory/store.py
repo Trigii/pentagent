@@ -362,6 +362,47 @@ class KnowledgeStore:
         )
         return int(cur.lastrowid)
 
+    # ------------------------ evidence ------------------------------------
+
+    def add_evidence(self, ev: Evidence) -> int:
+        """Insert a standalone Evidence row and return its id.
+
+        Used by the OPTIC evidence binder to persist a captured HTTP
+        request/response into this store (DB2) outside the observation
+        pipeline, so it can be attached to an existing finding.
+        """
+        with self._tx() as c:
+            ev.id = self._insert_evidence(c, ev)
+        return int(ev.id)
+
+    def attach_evidence(self, finding_id: int, evidence_id: int) -> bool:
+        """Point a finding at an evidence row. Returns False if no such finding."""
+        with self._tx() as c:
+            cur = c.execute(
+                "UPDATE findings SET evidence_id = ? WHERE id = ?",
+                (evidence_id, finding_id),
+            )
+            return cur.rowcount > 0
+
+    def get_evidence(self, evidence_id: int) -> Evidence | None:
+        row = self._conn.execute(
+            "SELECT * FROM evidence WHERE id = ?", (evidence_id,)
+        ).fetchone()
+        return Evidence(**dict(row)) if row else None
+
+    def get_finding(self, finding_id: int) -> Finding | None:
+        row = self._conn.execute(
+            "SELECT * FROM findings WHERE id = ?", (finding_id,)
+        ).fetchone()
+        return Finding(**dict(row)) if row else None
+
+    def evidence_for(self, finding: Finding | int) -> Evidence | None:
+        """Resolve the Evidence attached to a finding (by object or id)."""
+        f = finding if isinstance(finding, Finding) else self.get_finding(finding)
+        if f is None or f.evidence_id is None:
+            return None
+        return self.get_evidence(f.evidence_id)
+
     # ------------------------ hypotheses ----------------------------------
 
     def upsert_hypothesis(self, h: Hypothesis) -> int:

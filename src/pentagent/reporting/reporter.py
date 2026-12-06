@@ -640,12 +640,32 @@ class Reporter:
                 lines.append("```")
                 lines.append(fb["proof_of_concept"])
                 lines.append("```\n")
-            ev_raw = (fb.get("evidence") or {}).get("raw_excerpt") or ""
-            if ev_raw and fb["kind"] != "cve":     # CVE evidence is already in the metadata above
-                lines.append("**Evidence:**\n")
-                lines.append("```")
-                lines.append(ev_raw[:1400])
-                lines.append("```\n")
+            ev = fb.get("evidence") or {}
+            if fb["kind"] != "cve":     # CVE evidence is already in the metadata above
+                ev_req = (ev.get("request") or "").strip()
+                ev_resp = (ev.get("response") or "").strip()
+                ev_raw = (ev.get("raw_excerpt") or "").strip()
+                ev_payload = (ev.get("payload") or "").strip()
+                if ev_req or ev_resp:
+                    # Captured HTTP exchange (e.g. bound from an OPTIC flow/PoC).
+                    lines.append("**Evidence (captured exchange):**\n")
+                    if ev_payload:
+                        lines.append(f"_{ev_payload}_\n")
+                    if ev_req:
+                        lines.append("Request:\n")
+                        lines.append("```http")
+                        lines.append(ev_req[:1400])
+                        lines.append("```\n")
+                    if ev_resp:
+                        lines.append("Response:\n")
+                        lines.append("```http")
+                        lines.append(ev_resp[:1400])
+                        lines.append("```\n")
+                elif ev_raw:
+                    lines.append("**Evidence:**\n")
+                    lines.append("```")
+                    lines.append(ev_raw[:1400])
+                    lines.append("```\n")
             if fb["recommendation"]:
                 lines.append(f"**Remediation.** {fb['recommendation']}\n")
             if fb["references"]:
