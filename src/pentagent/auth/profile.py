@@ -19,7 +19,7 @@ from ..logging_setup import get_logger
 logger = get_logger(__name__)
 
 # Tools that take per-header flags as `-H "Name: Value"`.
-_DASH_H_TOOLS = {"httpx", "nuclei", "ffuf", "gobuster", "katana", "sqlmap"}
+_DASH_H_TOOLS = {"httpx", "nuclei", "ffuf", "gobuster", "katana", "sqlmap", "dalfox"}
 
 
 @dataclass
