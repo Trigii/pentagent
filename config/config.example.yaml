@@ -29,6 +29,13 @@ llm:
     analyzer: anthropic
     hypothesizer: anthropic
     reporter: anthropic
+  # Optional failover chains. If the primary (routing above) errors or the
+  # provider refuses on content-policy grounds, the next provider is tried.
+  # `fallback` is the default chain; `fallbacks` overrides it per role. A
+  # provider whose API key is missing is skipped, so a chain degrades safely.
+  # Leave empty for single-provider behaviour.
+  fallback: []            # e.g. [openai, local]
+  fallbacks: {}           # e.g. {planner: [openai], reporter: [local]}
 
 tools:
   # Each tool may be disabled or have defaults overridden here.

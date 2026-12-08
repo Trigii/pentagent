@@ -75,10 +75,7 @@ def _api_key(env_name: str | None) -> str | None:
     return os.environ.get(env_name)
 
 
-def build_client(role: str, cfg: LLMConfig) -> LLMClient:
-    """Factory: returns a client for the given role, using routing rules."""
-    provider_name = cfg.provider_name_for(role)
-    provider_cfg = cfg.provider_for(role)
+def _build_single(provider_name: str, provider_cfg: LLMProviderConfig) -> LLMClient:
     if provider_name == "anthropic":
         from .anthropic_client import AnthropicClient
         return AnthropicClient(provider_cfg)
@@ -89,6 +86,36 @@ def build_client(role: str, cfg: LLMConfig) -> LLMClient:
         from .local_client import LocalOpenAICompatClient
         return LocalOpenAICompatClient(provider_cfg)
     raise LLMError(f"unknown LLM provider: {provider_name!r}")
+
+
+def build_client(role: str, cfg: LLMConfig) -> LLMClient:
+    """Factory: returns a client for the given role, using routing rules.
+
+    When the role has a fallback chain configured (``fallbacks``/``fallback``),
+    returns a :class:`~pentagent.llm.failover.FailoverClient` over the members
+    that build successfully (a provider whose API key is missing is skipped, so
+    a chain degrades gracefully). Otherwise returns the single routed client.
+    """
+    chain = cfg.chain_for(role)
+    if len(chain) <= 1:
+        return _build_single(cfg.provider_name_for(role), cfg.provider_for(role))
+
+    members: list[LLMClient] = []
+    errors: list[str] = []
+    for name in chain:
+        try:
+            members.append(_build_single(name, cfg.providers[name]))
+        except LLMError as e:
+            errors.append(f"{name}: {e}")
+    if not members:
+        raise LLMError(
+            f"no LLM provider in the chain for role {role!r} could be built:\n  "
+            + "\n  ".join(errors)
+        )
+    if len(members) == 1:
+        return members[0]
+    from .failover import FailoverClient
+    return FailoverClient(members)
 
 
 # ------------------------- Offline stub -----------------------------------
