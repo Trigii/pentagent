@@ -18,9 +18,44 @@ unchanged in shape.
 """
 from __future__ import annotations
 
+import re
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+_URL_RE = re.compile(r"^[a-z][a-z0-9+.-]*://", re.IGNORECASE)
+_HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*$")
 
 REDACTED = "[REDACTED]"
+
+# Query-string parameter names whose values are credentials / secrets. A token
+# in a URL (e.g. ``-u https://x/?access_token=…``) lands in exec_start argv
+# just like a header, so it must be scrubbed too.
+_SENSITIVE_QUERY_PARAMS = frozenset(
+    {
+        "token",
+        "access_token",
+        "refresh_token",
+        "id_token",
+        "api_key",
+        "apikey",
+        "key",
+        "secret",
+        "client_secret",
+        "password",
+        "passwd",
+        "pwd",
+        "pass",
+        "auth",
+        "authorization",
+        "session",
+        "sessionid",
+        "sid",
+        "jwt",
+        "sig",
+        "signature",
+        "code",
+    }
+)
 
 # HTTP header names whose values are credentials.
 _SENSITIVE_HEADERS = frozenset(
@@ -90,6 +125,50 @@ def _redact_header_line(line: str) -> str:
     return f"{name}: {REDACTED}"
 
 
+def _redact_url(text: str) -> str:
+    """Mask the values of sensitive query parameters in any URL in ``text``.
+
+    Only touches strings that look like a URL with a query (``://`` and ``?``);
+    the path, host and non-sensitive params are preserved so the receipt still
+    shows which endpoint was hit.
+    """
+    if "://" not in text or "?" not in text:
+        return text
+    try:
+        parts = urlsplit(text)
+    except ValueError:
+        return text
+    if not parts.query:
+        return text
+    pairs = parse_qsl(parts.query, keep_blank_values=True)
+    if not any(k.lower() in _SENSITIVE_QUERY_PARAMS for k, _ in pairs):
+        return text
+    new_pairs = [(k, REDACTED if k.lower() in _SENSITIVE_QUERY_PARAMS and v else v) for k, v in pairs]
+    # safe="[]" keeps the [REDACTED] marker literal instead of percent-encoding it.
+    new_query = urlencode(new_pairs, safe="[]")
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, new_query, parts.fragment))
+
+
+def _redact_str(text: str) -> str:
+    """Redact a lone string: a URL's query secrets, or a header line's value.
+
+    URLs are detected scheme-first so a header line (``Referer: https://…``) is
+    never mistaken for one; a non-sensitive header still has secrets scrubbed
+    out of any URL in its value.
+    """
+    if _URL_RE.match(text.lstrip()):
+        return _redact_url(text)
+    name, sep, value = text.partition(":")
+    if sep and _HEADER_NAME_RE.match(name.strip()):
+        if name.strip().lower() in _SENSITIVE_HEADERS:
+            return _redact_header_line(text)
+        # Non-sensitive header: scrub only a URL in the value, preserving the
+        # original spacing after the colon (urlsplit would eat leading space).
+        lead = value[: len(value) - len(value.lstrip())]
+        return f"{name}{sep}{lead}{_redact_url(value.lstrip())}"
+    return text
+
+
 def _redact_header_blob(blob: str) -> str:
     """Redact sensitive lines inside a multi-header blob (arjun ``--headers``).
 
@@ -146,7 +225,7 @@ def redact_secrets(obj: Any) -> Any:
     if isinstance(obj, list):
         return _redact_list(obj)
     if isinstance(obj, str):
-        return _redact_header_line(obj)
+        return _redact_str(obj)
     return obj
 
 
