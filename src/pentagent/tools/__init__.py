@@ -25,6 +25,7 @@ from . import (  # noqa: F401
     hydra_tool,
     jscrawl_tool,
     metasploit_tool,
+    dalfox_tool,
 )
 
 __all__ = [

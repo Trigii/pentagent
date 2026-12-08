@@ -339,3 +339,57 @@ def parse_metasploit(result: ToolResult, context: dict) -> Observation:
         )
     )
     return obs
+
+
+# -- dalfox ---------------------------------------------------------------
+def parse_dalfox(result: ToolResult, context: dict) -> Observation:
+    """Parse dalfox JSONL output into XSS findings.
+
+    dalfox emits one JSON object per line; a verified vuln has type == "V".
+    """
+    obs = Observation(raw_excerpt=result.stdout[:4000])
+    entity_id = context.get("webapp_id") or context.get("entity_id") or context.get("endpoint_id")
+    entity_type = (
+        "WebApp" if context.get("webapp_id")
+        else "Endpoint" if context.get("endpoint_id")
+        else context.get("entity_type", "WebApp")
+    )
+    if entity_id is None:
+        return obs
+
+    verified = []
+    for line in (result.stdout or "").splitlines():
+        line = line.strip()
+        if not line or not line.startswith("{"):
+            continue
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if str(rec.get("type", "")).upper() == "V":
+            verified.append(rec)
+
+    if not verified:
+        return obs
+
+    ev = Evidence(raw_excerpt=result.stdout[:2000])
+    obs.evidence.append(ev)
+    first = verified[0]
+    sev = _SEV.get(str(first.get("severity", "high")).lower(), Severity.high)
+    params = sorted({str(r.get("param")) for r in verified if r.get("param")})
+    payload = first.get("payload") or first.get("data") or ""
+    obs.findings.append(
+        Finding(
+            kind="xss", severity=sev,
+            entity_type=entity_type, entity_id=int(entity_id),
+            title=f"Cross-site scripting confirmed ({len(verified)} vector(s))",
+            description=(
+                "dalfox verified XSS"
+                + (f" on parameter(s): {', '.join(params)}" if params else "")
+                + (f"\nPoC payload: {payload[:300]}" if payload else "")
+            ),
+            recommendation="Context-aware output encoding; a strict CSP; validate/sanitize inputs.",
+            source_tool="dalfox", confidence=0.9,
+        )
+    )
+    return obs

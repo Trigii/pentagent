@@ -43,6 +43,7 @@ _PARSERS: dict[str, ParserFn] = {
     "hydra": extra_parser.parse_hydra,
     "jscrawl": extra_parser.parse_jscrawl,
     "metasploit": extra_parser.parse_metasploit,
+    "dalfox": extra_parser.parse_dalfox,
 }
 
 
