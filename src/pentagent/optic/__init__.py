@@ -19,6 +19,7 @@ fake transport; only :mod:`transport` needs a live OPTIC server.
 from __future__ import annotations
 
 from .client import OpticClient, OpticError, Transport
+from .evidence import BoundEvidence, EvidenceBinder, split_flow_sections
 from .rawhttp import RawRequest, RawHttpError, parse_request
 from .sender import (
     PocSender,
@@ -33,6 +34,9 @@ __all__ = [
     "OpticClient",
     "OpticError",
     "Transport",
+    "EvidenceBinder",
+    "BoundEvidence",
+    "split_flow_sections",
     "PocSender",
     "SendResult",
     "SenderHalted",
