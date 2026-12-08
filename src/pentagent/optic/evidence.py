@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..logging_setup import get_logger
-from ..memory.models import Evidence
+from ..memory.models import Evidence, Finding, Observation, Severity
 from ..memory.store import KnowledgeStore
 from .client import OpticClient, OpticError
 
@@ -163,6 +163,51 @@ class EvidenceBinder:
         ev, flow_id = self.evidence_from_poc(poc_id)
         return self._save_and_attach(finding_id, ev, flow_id)
 
+    def record_confirmed(
+        self,
+        *,
+        kind: str,
+        severity: "str | Severity",
+        entity_type: str,
+        entity_id: int,
+        title: str,
+        description: str = "",
+        recommendation: str = "",
+        source_tool: str = "exploiter",
+        confidence: float = 0.9,
+        flow_id: int | None = None,
+        poc_id: int | None = None,
+        payload: str | None = None,
+    ) -> BoundEvidence:
+        """Record a confirmed vuln in the store *and* bind its OPTIC evidence.
+
+        This is the auto-bind path: when a probe/PoC is confirmed, the proving
+        request/response already exists in OPTIC (as ``flow_id``, or a sent PoC
+        with a correlated flow). This upserts the :class:`Finding` into the
+        knowledge store, then attaches the captured exchange to it — so a
+        confirmed finding carries its proof the instant it is filed, with no
+        separate distil pass.
+
+        Exactly one of ``flow_id`` / ``poc_id`` must be given (a confirmed PoC
+        always has a correlated flow). Idempotent on the finding's natural key,
+        so re-confirming the same issue rebinds rather than duplicates.
+        """
+        if (flow_id is None) == (poc_id is None):
+            raise ValueError("record_confirmed needs exactly one of flow_id / poc_id")
+
+        sev = severity if isinstance(severity, Severity) else _coerce_severity(severity)
+        finding = Finding(
+            kind=kind, severity=sev, entity_type=entity_type, entity_id=int(entity_id),
+            title=title, description=description, recommendation=recommendation,
+            source_tool=source_tool, confidence=confidence,
+        )
+        self.store.commit(Observation(findings=[finding], source_tool=source_tool))
+        finding_id = int(finding.id)  # set by commit's upsert
+
+        if flow_id is not None:
+            return self.bind_flow(finding_id, int(flow_id), payload=payload)
+        return self.bind_poc(finding_id, int(poc_id))
+
     def _save_and_attach(self, finding_id: int, ev: Evidence, flow_id: int | None) -> BoundEvidence:
         evidence_id = self.store.add_evidence(ev)
         attached = self.store.attach_evidence(finding_id, evidence_id)
@@ -183,6 +228,13 @@ class EvidenceBinder:
             flow_id=flow_id,
             attached=attached,
         )
+
+
+def _coerce_severity(word: str) -> Severity:
+    try:
+        return Severity(str(word).lower())
+    except ValueError:
+        return Severity.info
 
 
 def _poc_payload(poc: dict[str, Any]) -> str | None:
