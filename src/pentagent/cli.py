@@ -732,6 +732,46 @@ def list_tools() -> None:
         )
 
 
+@app.command("oob-listen")
+def oob_listen(
+    host: str = typer.Option("127.0.0.1", "--host", help="interface to bind"),
+    port: int = typer.Option(0, "--port", help="port (0 = ephemeral)"),
+    base_host: str = typer.Option(None, "--base-host", help="domain suffix for <token>.<base> canaries"),
+) -> None:
+    """Run the out-of-band interaction listener to confirm blind SSRF/XXE/RCE.
+
+    Prints a sample canary to embed in a payload, then logs each callback the
+    target makes (correlated by token). Ctrl-C to stop. Bind to a routable
+    interface (or front it with a public forwarder) to catch a remote target.
+    """
+    import time as _time
+
+    from .oob import OOBListener
+
+    lis = OOBListener(host=host, port=port, base_host=base_host).start()
+    sample = lis.new_canary()
+    console.print(f"[green]OOB listener[/green] http://{lis.host}:{lis.port}")
+    console.print(f"  sample canary token: [bold]{sample['token']}[/bold]")
+    console.print(f"  callback URL:  {sample['url']}")
+    console.print(f"  callback host: {sample['host']}")
+    console.print("[dim]waiting for interactions — Ctrl-C to stop[/dim]\n")
+    seen = 0
+    try:
+        while True:
+            _time.sleep(0.5)
+            hits = lis.interactions()
+            for it in hits[seen:]:
+                console.print(
+                    f"[bold red]HIT[/bold red] token={it.token or '?'} "
+                    f"{it.method} {it.path} from {it.remote} (Host: {it.host})"
+                )
+            seen = len(hits)
+    except KeyboardInterrupt:
+        console.print(f"\n[dim]stopped — {seen} interaction(s) recorded[/dim]")
+    finally:
+        lis.stop()
+
+
 @app.command("jwt")
 def jwt_audit_cmd(
     token: str = typer.Argument(..., help="A JWT, or a file/blob that contains one or more."),
