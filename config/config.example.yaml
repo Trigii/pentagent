@@ -24,6 +24,25 @@ llm:
       model: llama3.1:70b
       api_key_env: LOCAL_LLM_API_KEY   # usually unused, set to any value
       max_tokens: 4096
+    # Free / low-cost hosted suites that speak the OpenAI chat API. Naming a
+    # provider after a known preset (deepseek, openrouter, groq, together,
+    # fireworks, mistral, xai) is enough: base_url, API-key env var and a
+    # default model are filled in for you. Set DEEPSEEK_API_KEY (etc.) in the
+    # environment. Override `model` to pick another model on that suite.
+    deepseek:
+      # base_url https://api.deepseek.com, key DEEPSEEK_API_KEY by default.
+      # model: deepseek-chat (default) | deepseek-reasoner (stronger planning)
+      max_tokens: 4096
+    openrouter:
+      # Aggregator; many free models. Try a '…:free' model id.
+      model: deepseek/deepseek-chat:free
+    # A fully hand-specified OpenAI-compatible endpoint with no preset:
+    # custom:
+    #   base_url: https://my-gateway.example.com/v1
+    #   api_key_env: CUSTOM_LLM_API_KEY
+    #   model: some-model
+    #   # declare this provider under the name "openai_compat" to use it, or
+    #   # any preset name above to inherit its defaults.
   routing:
     planner: anthropic
     analyzer: anthropic
@@ -34,8 +53,11 @@ llm:
   # `fallback` is the default chain; `fallbacks` overrides it per role. A
   # provider whose API key is missing is skipped, so a chain degrades safely.
   # Leave empty for single-provider behaviour.
-  fallback: []            # e.g. [openai, local]
-  fallbacks: {}           # e.g. {planner: [openai], reporter: [local]}
+  fallback: []            # e.g. [deepseek, openai, local]
+  fallbacks: {}           # e.g. {planner: [deepseek], reporter: [local]}
+  # Run entirely on free models: set `default: deepseek` above (and a
+  # DEEPSEEK_API_KEY), optionally `fallback: [openrouter, groq]` so a rate
+  # limit on one free suite rolls over to the next.
 
 tools:
   # Each tool may be disabled or have defaults overridden here.

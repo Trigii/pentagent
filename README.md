@@ -62,8 +62,12 @@ for misuse.
   to find SPA routes and XHR endpoints static crawlers miss. Add one by writing
   a `Tool` subclass and decorating it with `@register_tool`. New tools are
   default-disabled in config — enable the ones whose binaries you have.
-- **Multi-model** — Anthropic, OpenAI, and any OpenAI-compatible local
-  server (Ollama, vLLM, LM Studio). Per-task routing in `config.yaml`.
+- **Multi-model** — Anthropic, OpenAI, free / low-cost hosted suites
+  (DeepSeek, OpenRouter, Groq, Together, Fireworks, Mistral, xAI — named by
+  preset, so base URL / key env / default model are filled in), and any
+  OpenAI-compatible local server (Ollama, vLLM, LM Studio). Per-task routing
+  plus a failover chain in `config.yaml`, so you can run entirely on free
+  models and roll over when one rate-limits.
 - **Report-ready output** — `report.md` and `report.json` generated from
   the graph, with LLM-enriched impact / PoC / remediation when available.
 
