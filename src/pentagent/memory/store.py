@@ -481,6 +481,33 @@ class KnowledgeStore:
         ).fetchone()
         return row is not None
 
+    def actions(self) -> list[dict]:
+        """Every recorded tool invocation, oldest first.
+
+        Each row: ``tool`` (str), ``params`` (decoded dict), ``started_at``,
+        ``finished_at`` (float|None), ``exit_code`` (int|None). Used by the
+        coverage view to map which tools ran against which assets.
+        """
+        import json as _json_mod
+        rows = self._conn.execute(
+            "SELECT tool, params, started_at, finished_at, exit_code FROM action_log "
+            "ORDER BY started_at IS NULL, started_at, id"
+        ).fetchall()
+        out: list[dict] = []
+        for r in rows:
+            try:
+                params = _json_mod.loads(r["params"]) if r["params"] else {}
+            except Exception:
+                params = {}
+            out.append({
+                "tool": r["tool"],
+                "params": params if isinstance(params, dict) else {},
+                "started_at": r["started_at"],
+                "finished_at": r["finished_at"],
+                "exit_code": r["exit_code"],
+            })
+        return out
+
     def record_action(
         self, *, tool: str, params_json: str, started_at: float, finished_at: float,
         exit_code: int, cache_key: str,
