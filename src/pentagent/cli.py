@@ -651,6 +651,59 @@ def monitor(
         console.print("[dim]monitor stopped[/dim]")
 
 
+@app.command()
+def coverage(
+    session: Path = typer.Argument(..., help="path to a session directory"),
+    as_json: bool = typer.Option(False, "--json", help="emit the coverage matrix as JSON"),
+) -> None:
+    """Per-asset test-coverage matrix for a session.
+
+    Read-only: for every host, web app and endpoint in knowledge.db, shows
+    which test categories have been exercised against it and which expected
+    ones are still missing — the "what got tested where" view, and a cue for
+    where to aim the next iteration.
+    """
+    from .memory import KnowledgeStore
+    from .reporting.coverage import coverage_summary, per_asset_coverage, render_coverage_table
+
+    db = session / "knowledge.db"
+    if not db.exists():
+        console.print(f"[red]no knowledge.db at {db}[/red]")
+        raise typer.Exit(code=1)
+
+    store = KnowledgeStore(db)
+    try:
+        rows = per_asset_coverage(store)
+    finally:
+        store.close()
+    summary = coverage_summary(rows)
+
+    if as_json:
+        import json as _json
+        payload = {
+            "summary": summary,
+            "assets": [
+                {
+                    "type": r.asset_type, "id": r.asset_id, "label": r.label,
+                    "pct": r.pct, "tested": sorted(r.categories),
+                    "missing": r.missing, "tools": sorted(r.tools),
+                }
+                for r in rows
+            ],
+        }
+        console.print_json(_json.dumps(payload))
+        return
+
+    console.print()
+    console.print(render_coverage_table(rows))
+    console.print(
+        f"\n  [bold]{summary['assets']}[/bold] assets · "
+        f"[green]{summary['fully_covered']}[/green] fully covered · "
+        f"[red]{summary['untested']}[/red] untested · "
+        f"avg [cyan]{summary['avg_pct']}%[/cyan]\n"
+    )
+
+
 @app.command("verify-audit")
 def verify_audit(session: Path = typer.Option(..., "--session", "-s")) -> None:
     """Verify the hash chain of a session's audit.jsonl."""
