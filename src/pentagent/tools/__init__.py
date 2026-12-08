@@ -24,6 +24,7 @@ from . import (  # noqa: F401
     arjun_tool,
     hydra_tool,
     jscrawl_tool,
+    metasploit_tool,
     dalfox_tool,
 )
 

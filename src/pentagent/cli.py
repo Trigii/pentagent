@@ -576,137 +576,72 @@ def report(
 
 @app.command()
 def status(session: Path = typer.Argument(..., help="path to a session directory")) -> None:
-    """Print a dashboard summary of a completed or in-flight session.
+    """Print a one-shot dashboard summary of a completed or in-flight session.
 
     Read-only: inspects knowledge.db + audit.jsonl + report artifacts and
     reports overall risk, severity breakdown, tool inventory, phase
-    progression, and elapsed time. Handy for reviewing a past run without
-    re-running anything.
+    progression, OPTIC receipts, and elapsed time. For a continuously
+    refreshing view of a live run, use `pentagent monitor`.
     """
-    import json as _json
-    from collections import Counter
+    from .reporting.monitor import read_snapshot, render_dashboard
+
+    if not session.exists() or not session.is_dir():
+        console.print(f"[red]session dir not found: {session}[/red]")
+        raise typer.Exit(code=1)
+    if not (session / "knowledge.db").exists():
+        console.print(f"[red]no knowledge.db at {session / 'knowledge.db'}[/red]")
+        raise typer.Exit(code=1)
+
+    snap = read_snapshot(session, verify_audit=True)
+    console.print()
+    console.print(render_dashboard(snap))
+    if not snap.artifacts:
+        console.print(
+            f"  [dim]no report artifacts — run `pentagent report --session {session}` to generate[/dim]"
+        )
+    console.print()
+
+
+@app.command()
+def monitor(
+    session: Path = typer.Argument(..., help="path to a session directory"),
+    interval: float = typer.Option(2.0, "--interval", "-n", help="refresh seconds"),
+    once: bool = typer.Option(False, "--once", help="render a single frame and exit"),
+) -> None:
+    """Live, refreshing dashboard for a run — the ARTEX-style watch view.
+
+    Reads the same receipts as `status` (knowledge.db + audit.jsonl + report
+    artifacts) on a timer and redraws in place. Strictly read-only; safe to run
+    against a session the orchestrator is still writing. Exits on its own once
+    the session has ended, or on Ctrl-C.
+    """
+    import time as _time
+
+    from rich.live import Live
+
+    from .reporting.monitor import read_snapshot, render_dashboard
+
     if not session.exists() or not session.is_dir():
         console.print(f"[red]session dir not found: {session}[/red]")
         raise typer.Exit(code=1)
 
-    kdb = session / "knowledge.db"
-    audit_path = session / "audit.jsonl"
-    if not kdb.exists():
-        console.print(f"[red]no knowledge.db at {kdb}[/red]")
-        raise typer.Exit(code=1)
+    if once:
+        console.print(render_dashboard(read_snapshot(session, verify_audit=True)))
+        return
 
-    from .memory import KnowledgeStore
-    store = KnowledgeStore(kdb)
     try:
-        hosts = store.hosts()
-        webapps = store.webapps()
-        endpoints = store.endpoints()
-        services = store.services()
-        findings = store.findings()
-    finally:
-        store.close()
-
-    # Severity breakdown
-    sev_counts: Counter[str] = Counter()
-    for f in findings:
-        v = f.severity.value if hasattr(f.severity, "value") else str(f.severity)
-        sev_counts[v] += 1
-    overall = "INFORMATIONAL"
-    for s in ("critical", "high", "medium", "low"):
-        if sev_counts.get(s, 0) > 0:
-            overall = s.upper()
-            break
-    risk_colour = {
-        "CRITICAL": "bold red",
-        "HIGH": "red",
-        "MEDIUM": "yellow",
-        "LOW": "cyan",
-        "INFORMATIONAL": "dim",
-    }.get(overall, "dim")
-
-    # Audit timeline → tool runs + phase transitions + session bounds
-    tool_counts: Counter[str] = Counter()
-    phases_seen: list[str] = []
-    session_start = None
-    session_end = None
-    session_reason = None
-    if audit_path.exists():
-        for line in audit_path.read_text().splitlines():
-            if not line.strip():
-                continue
-            try:
-                rec = _json.loads(line)
-            except Exception:
-                continue
-            evt = rec.get("event", "")
-            data = rec.get("data", {})
-            if evt == "session_start":
-                session_start = rec.get("ts") or data.get("ts")
-            elif evt == "session_end":
-                session_end = rec.get("ts") or data.get("ts")
-                session_reason = data.get("reason")
-            elif evt == "iter_summary":
-                tool = (data.get("action") or {}).get("tool", "")
-                if tool:
-                    tool_counts[tool] += 1
-            elif evt == "phase_transition":
-                to_ph = data.get("to", "")
-                if to_ph and (not phases_seen or phases_seen[-1] != to_ph):
-                    phases_seen.append(to_ph)
-
-    # Render
-    console.print()
-    console.print(f"[bold green]═══ session status: {session.name} ═══[/bold green]")
-    console.print(f"  overall risk: [{risk_colour}]{overall}[/{risk_colour}]")
-    if sev_counts:
-        parts = [f"{k}={v}" for k, v in sev_counts.items() if v]
-        if parts:
-            console.print(f"  findings: {', '.join(parts)}")
-    console.print(
-        f"  graph: {len(hosts)} host(s), {len(webapps)} webapp(s), "
-        f"{len(endpoints)} endpoint(s), {len(services)} service(s), "
-        f"{len(findings)} finding(s)"
-    )
-    if phases_seen:
-        console.print(f"  phases: {' → '.join(phases_seen)}")
-    if tool_counts:
-        console.print(f"  tool inventory:")
-        for tool, n in tool_counts.most_common():
-            console.print(f"    [dim]•[/dim] {tool:<12} [cyan]{n}[/cyan]")
-    if session_start and session_end:
-        try:
-            elapsed = float(session_end) - float(session_start)
-            console.print(f"  elapsed: {elapsed/60:.1f} minute(s)")
-        except Exception:
-            pass
-    if session_reason:
-        console.print(f"  stop reason: {session_reason}")
-
-    # Report artifacts
-    artifacts = []
-    for kind, name in [("markdown", "report.md"), ("json", "report.json"), ("html", "report.html")]:
-        p = session / name
-        if p.exists():
-            artifacts.append((kind, p))
-    if artifacts:
-        console.print(f"  report artifacts:")
-        for kind, p in artifacts:
-            console.print(f"    [dim]•[/dim] {kind:<8} [dim]{p}[/dim]")
-    else:
-        console.print(f"  [dim]no report artifacts — run `pentagent report --session {session}` to generate[/dim]")
-
-    # Top-3 findings preview
-    if findings:
-        _sev_order = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
-        top = sorted(findings, key=lambda f: (
-            _sev_order.get(f.severity.value if hasattr(f.severity, "value") else str(f.severity), 99),
-            -f.confidence,
-        ))[:3]
-        console.print(f"  top findings:")
-        for f in top:
-            sev = f.severity.value if hasattr(f.severity, "value") else str(f.severity)
-            console.print(f"    [dim]•[/dim] [{sev.upper()}] {f.title}")
-    console.print()
+        with Live(render_dashboard(read_snapshot(session)), console=console, refresh_per_second=4, screen=False) as live:
+            while True:
+                _time.sleep(max(0.25, interval))
+                snap = read_snapshot(session)
+                live.update(render_dashboard(snap))
+                # Stop once the run has ended and nothing more is being written.
+                if not snap.running and (snap.last_activity_s is None or snap.last_activity_s > interval * 2):
+                    snap = read_snapshot(session, verify_audit=True)
+                    live.update(render_dashboard(snap))
+                    break
+    except KeyboardInterrupt:
+        console.print("[dim]monitor stopped[/dim]")
 
 
 @app.command("verify-audit")
@@ -851,6 +786,42 @@ def skills(
     for a in sorted(lib.agents(), key=lambda x: x.role):
         console.print(f"  [magenta]{a.role:<14}[/magenta] {a.description}")
     console.print("\n[dim]pentagent skills --show <name> to read one in full[/dim]")
+
+
+@app.command()
+def kb(
+    query: str = typer.Argument(None, help="query to retrieve relevant knowledge for"),
+    k: int = typer.Option(5, "--k", help="number of chunks to return"),
+    source: list[str] = typer.Option([], "--source", help="extra reference dir of *.md (repeatable)"),
+    list_: bool = typer.Option(False, "--list", help="list indexed sources and chunk counts"),
+) -> None:
+    """Query the retrieval knowledge base (skills library + optional sources).
+
+    BM25 ranking, fully offline — no API key or vector DB. Use `--source` to
+    index your own reference markdown (write-ups, cheatsheets) alongside the
+    built-in playbooks.
+    """
+    from collections import Counter
+
+    from .rag import KnowledgeBase
+
+    base = KnowledgeBase.default(extra_dirs=list(source))
+    if list_ or not query:
+        by_src: Counter[str] = Counter(c.source for c in base.chunks)
+        console.print(f"[bold]knowledge base[/bold]: {len(base)} chunk(s) across {len(by_src)} source(s)")
+        for src, n in by_src.most_common():
+            console.print(f"  [cyan]{src}[/cyan] [dim]{n} chunk(s)[/dim]")
+        if not query:
+            return
+    hits = base.retrieve(query, k=k)
+    if not hits:
+        console.print(f"[dim]no matches for {query!r}[/dim]")
+        return
+    console.print(f"\n[bold]top {len(hits)} for[/bold] [italic]{query}[/italic]")
+    for chunk, score in hits:
+        console.print(f"\n[green]{score:.2f}[/green] [cyan]{chunk.source}[/cyan] — [bold]{chunk.title}[/bold]")
+        body = chunk.text if len(chunk.text) <= 500 else chunk.text[:500] + " …"
+        console.print(f"[dim]{body}[/dim]")
 
 
 def main() -> None:  # pragma: no cover

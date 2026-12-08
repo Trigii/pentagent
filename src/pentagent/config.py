@@ -152,6 +152,15 @@ class MisconfigConfig(BaseModel):
     cors: bool = True
 
 
+class RagConfig(BaseModel):
+    """Retrieval-augmented planning. When enabled, the planner's system prompt
+    is augmented with BM25-retrieved snippets from the skills library and any
+    `sources` directories. Off by default (unchanged planner behaviour)."""
+    enabled: bool = False
+    top_k: int = 4
+    sources: list[str] = Field(default_factory=list)  # extra reference dirs of *.md
+
+
 class Settings(BaseModel):
     session: SessionConfig = SessionConfig()
     llm: LLMConfig
@@ -162,6 +171,7 @@ class Settings(BaseModel):
     optic: OpticConfig = OpticConfig()
     misconfig: MisconfigConfig = MisconfigConfig()
     auth: AuthConfig = AuthConfig()
+    rag: RagConfig = RagConfig()
 
     @field_validator("tools", mode="before")
     @classmethod

@@ -126,8 +126,24 @@ class Orchestrator:
         # planner, so each phase is reasoned about with its playbook in context.
         from ..skills import load_default_library
         self.skills = load_default_library()
+        # Optional retrieval-augmented planning: build a KB from the skills
+        # library (+ any configured source dirs) once and hand it to the planner.
+        self.kb = None
+        rag_cfg = getattr(settings, "rag", None)
+        if rag_cfg is not None and rag_cfg.enabled:
+            try:
+                from ..rag import KnowledgeBase
+                self.kb = KnowledgeBase.default(extra_dirs=list(rag_cfg.sources))
+                logger.info(f"[dim]RAG knowledge base: {len(self.kb)} chunk(s)[/dim]")
+            except Exception as e:  # never block a run on KB build
+                logger.warning(f"RAG KB disabled (build failed): {e}")
+                self.kb = None
         llm_planner = (
-            LLMPlanner(llm=planner_llm, skills=self.skills) if planner_llm else None
+            LLMPlanner(
+                llm=planner_llm, skills=self.skills,
+                kb=self.kb, kb_top_k=(rag_cfg.top_k if rag_cfg else 4),
+            )
+            if planner_llm else None
         )
         self.planner = HybridPlanner(heuristics=heuristics, llm_planner=llm_planner)
         self.llm_planner = llm_planner

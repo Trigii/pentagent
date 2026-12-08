@@ -44,6 +44,10 @@ class NucleiTool(Tool):
             argv.extend(["-exclude-tags", _csv(exclude_tags)])
         if templates := params.get("templates"):
             argv.extend(["-t", _csv(templates)])
+        # Workflow mode: chained exploit templates (`-w`). Workflows run active,
+        # multi-step checks, so they are treated as aggressive (see mode_required).
+        if workflow := params.get("workflow"):
+            argv.extend(["-w", _csv(workflow)])
         # Dedupe target list defensively — upstream may double-add.
         seen: set[str] = set()
         for t in targets:
@@ -68,7 +72,10 @@ class NucleiTool(Tool):
 
     def mode_required(self, params: dict[str, Any]) -> Mode:
         # Fuzz templates or intrusive tags flip the switch
-        tags = (params.get("tags") or "").lower()
+        # Workflows chain active exploit steps — always aggressive.
+        if params.get("workflow"):
+            return "aggressive"
+        tags = _csv(params.get("tags") or "").lower()
         if any(x in tags for x in ("fuzz", "intrusive", "dos", "bruteforce")):
             return "aggressive"
         if "critical" in (params.get("severity") or "") and params.get("include_fuzz"):
