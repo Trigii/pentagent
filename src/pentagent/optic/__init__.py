@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from .client import OpticClient, OpticError, Transport
 from .evidence import BoundEvidence, EvidenceBinder, split_flow_sections
+from .managed import ManagedOptic, ManagedOpticError, connect_managed
 from .rawhttp import RawRequest, RawHttpError, parse_request
 from .sender import (
     PocSender,
@@ -37,6 +38,9 @@ __all__ = [
     "EvidenceBinder",
     "BoundEvidence",
     "split_flow_sections",
+    "ManagedOptic",
+    "ManagedOpticError",
+    "connect_managed",
     "PocSender",
     "SendResult",
     "SenderHalted",

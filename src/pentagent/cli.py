@@ -732,6 +732,58 @@ def list_tools() -> None:
         )
 
 
+@app.command("optic-up")
+def optic_up(
+    config: Path = typer.Option("config/config.yaml", "--config", "-c"),
+    status_only: bool = typer.Option(False, "--status", help="start, print status, then stop (no supervise loop)"),
+) -> None:
+    """Bring up managed OPTIC: spawn and supervise the proxy (+ MCP server over
+    HTTP), then hold until Ctrl-C, tearing the children down on exit.
+
+    Reads ``optic.managed`` from the config. Enable it and set the launch
+    commands there first (the proxy_command is required; mcp_command too over
+    http transport). pentagent keeps OPTIC a separate, vendored process — this
+    only starts and stops it.
+    """
+    import time as _time
+
+    from .optic import ManagedOptic, ManagedOpticError
+
+    if not config.exists():
+        console.print(f"[red]config not found:[/red] {config}")
+        raise typer.Exit(code=2)
+    settings = Settings.load(config)
+    if not settings.optic.managed.enabled:
+        console.print("[yellow]optic.managed.enabled is false[/yellow] — nothing to start.")
+        raise typer.Exit(code=1)
+
+    try:
+        sup = ManagedOptic.from_settings(settings).start()
+    except ManagedOpticError as e:
+        console.print(f"[red]managed OPTIC failed to start:[/red] {e}")
+        raise typer.Exit(code=1)
+
+    for child in sup.status()["children"]:
+        console.print(
+            f"[green]{child['name']}[/green] pid={child['pid']} "
+            f"{child['host']}:{child['port']} alive={child['alive']}"
+        )
+    if status_only:
+        sup.stop()
+        return
+    console.print("[dim]managed OPTIC running — Ctrl-C to stop[/dim]")
+    try:
+        while True:
+            _time.sleep(1.0)
+            sup.check()
+    except KeyboardInterrupt:
+        console.print("\n[dim]stopping managed OPTIC…[/dim]")
+    except Exception as e:  # a child died
+        console.print(f"[red]{e}[/red]")
+    finally:
+        sup.stop()
+
+
 def engage_kill_switch(session_dir: Path, filename: str = "STOP") -> Path:
     """Create the sender's kill-switch file in a session dir. The running
     agent's PocSender checks for this file before every send and halts the

@@ -138,6 +138,35 @@ class OpticSendConfig(BaseModel):
     kill_switch_file: str = "STOP"
 
 
+class ManagedOpticConfig(BaseModel):
+    """Embedded/managed OPTIC: let pentagent spawn and supervise the OPTIC
+    proxy (and, over HTTP transport, the MCP server) as child processes, then
+    auto-connect the existing MCP client. One switch brings up capture +
+    correlation + the PoC path; the evidence boundary is unchanged (OPTIC stays
+    a separate, vendored process — pentagent only starts and stops it).
+
+    OPTIC is **not** merged in: ``optic_path`` points at a vendored checkout
+    (git submodule or a pinned clone) and the commands below launch it from
+    there. Commands are full argv and support ``{proxy_host}``, ``{proxy_port}``,
+    ``{mcp_host}``, ``{mcp_port}`` placeholders. They are left empty by default
+    so nothing spawns until the operator wires their OPTIC install — set them in
+    config (see the managed-OPTIC section of the README) or derive them with
+    :meth:`pentagent.optic.managed.ManagedOptic.from_settings`.
+    """
+    enabled: bool = False
+    optic_path: str | None = None            # vendored OPTIC checkout dir (cwd for the commands)
+    python: str | None = None                # interpreter to run OPTIC (default: OPTIC venv or current)
+    proxy_command: list[str] = Field(default_factory=list)
+    mcp_command: list[str] = Field(default_factory=list)   # http transport only
+    proxy_host: str = "127.0.0.1"
+    proxy_port: int = 8080
+    mcp_host: str = "127.0.0.1"
+    mcp_port: int = 8765
+    env: dict[str, str] = Field(default_factory=dict)      # extra env for the children
+    startup_timeout_s: float = 30.0
+    shutdown_timeout_s: float = 5.0
+
+
 class OpticConfig(BaseModel):
     """OPTIC integration. Disabled by default so pentagent runs standalone
     exactly as before; enable it to route HTTP actions through OPTIC and
@@ -147,6 +176,7 @@ class OpticConfig(BaseModel):
     mcp_url: str = "http://127.0.0.1:8765/mcp"
     stdio_command: str = "optic"
     stdio_args: list[str] = Field(default_factory=lambda: ["mcp"])
+    managed: ManagedOpticConfig = ManagedOpticConfig()
     send: OpticSendConfig = OpticSendConfig()
 
 
