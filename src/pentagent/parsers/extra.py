@@ -298,3 +298,44 @@ def parse_hydra(result: ToolResult, context: dict) -> Observation:
         )
     )
     return obs
+
+
+# -- metasploit -----------------------------------------------------------
+# Success/compromise markers in msfconsole batch output.
+_MSF_SESSION = re.compile(
+    r"(?im)^\s*\[\*\]\s+(?:Command shell|Meterpreter)\s+session\s+\d+\s+opened"
+)
+_MSF_VULN = re.compile(r"(?im)^\s*\[\+\]\s+.*\b(?:vulnerable|exploit(?:ed)? successful|"
+                       r"the target (?:is|appears) vulnerable|logged in|valid)\b.*$")
+
+
+def parse_metasploit(result: ToolResult, context: dict) -> Observation:
+    """Scrape msfconsole batch output for a session or a positive check."""
+    obs = Observation(raw_excerpt=result.stdout[:4000])
+    entity_id = context.get("host_id") or context.get("entity_id")
+    entity_type = "Host" if context.get("host_id") else context.get("entity_type", "Host")
+    text = result.stdout or ""
+
+    session = bool(_MSF_SESSION.search(text))
+    vuln_lines = [m.group(0).strip() for m in _MSF_VULN.finditer(text)]
+    if not (session or vuln_lines) or entity_id is None:
+        return obs
+
+    ev = Evidence(raw_excerpt=text[:2000])
+    obs.evidence.append(ev)
+    if session:
+        sev, title = Severity.critical, "Metasploit opened a session on the target"
+        desc = "A command shell / Meterpreter session was established — remote code execution confirmed."
+    else:
+        sev, title = Severity.high, "Metasploit module reported the target vulnerable"
+        desc = "msfconsole reported a positive result:\n" + "\n".join(vuln_lines[:5])
+    obs.findings.append(
+        Finding(
+            kind="exploit", severity=sev,
+            entity_type=entity_type, entity_id=int(entity_id),
+            title=title, description=desc,
+            recommendation="Patch/upgrade the affected service; restrict exposure; rotate any exposed secrets.",
+            source_tool="metasploit", confidence=0.95 if session else 0.75,
+        )
+    )
+    return obs
