@@ -732,6 +732,49 @@ def list_tools() -> None:
         )
 
 
+@app.command("jwt")
+def jwt_audit_cmd(
+    token: str = typer.Argument(..., help="A JWT, or a file/blob that contains one or more."),
+) -> None:
+    """Statically audit JWT(s) for weak alg, remote-key headers, expiry and
+    leaky claims. Read-only and offline — it decodes the public segments and
+    verifies nothing, sends nothing. Pass a token directly, or a path/blob to
+    scan for every JWT inside it.
+    """
+    from .auth.jwt_audit import audit_jwt, audit_text, decode_jwt
+
+    # Accept a file path, otherwise treat the argument itself as text.
+    blob = token
+    p = Path(token)
+    try:
+        if p.exists() and p.is_file():
+            blob = p.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        pass
+
+    _SEV_COLOUR = {"critical": "red", "high": "red", "medium": "yellow", "low": "cyan", "info": "dim"}
+    results = audit_text(blob)
+    # If the whole argument is itself one token, audit_text may miss a trailing
+    # malformed signature; fall back to a direct audit.
+    if not results and decode_jwt(blob.strip()):
+        issues = audit_jwt(blob.strip())
+        if issues:
+            results = [(blob.strip(), issues)]
+
+    if not results:
+        console.print("[dim]no JWT issues found (not a JWT, or nothing notable).[/dim]")
+        return
+    for tok, issues in results:
+        head = tok[:24] + "…" if len(tok) > 24 else tok
+        console.print(f"\n[bold]{head}[/bold]  ({len(issues)} issue(s))")
+        for i in issues:
+            c = _SEV_COLOUR.get(i.severity, "white")
+            console.print(f"  [{c}]{i.severity.upper():<8}[/{c}] {i.title}")
+            if i.detail:
+                console.print(f"           [dim]{i.detail}[/dim]")
+    console.print()
+
+
 def engage_kill_switch(session_dir: Path, filename: str = "STOP") -> Path:
     """Create the sender's kill-switch file in a session dir. The running
     agent's PocSender checks for this file before every send and halts the
