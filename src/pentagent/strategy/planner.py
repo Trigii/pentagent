@@ -33,6 +33,20 @@ from .phases import Phase, dominant_phase
 logger = get_logger(__name__)
 
 
+def _retrieval_query(candidates: list[Action]) -> str:
+    """A compact query describing the current situation for KB retrieval:
+    the candidate tools, any vuln classes, and their reasons."""
+    parts: list[str] = []
+    for a in candidates[:8]:
+        parts.append(a.tool)
+        vc = a.params.get("vuln_class")
+        if vc:
+            parts.append(str(vc))
+        if a.reason:
+            parts.append(a.reason)
+    return " ".join(parts)
+
+
 def _known_tools() -> set[str]:
     """The set of tool names the executor will accept. Lazy import so the
     strategy package doesn't depend on tools/ at import time — this keeps
@@ -86,20 +100,40 @@ class LLMPlanner:
     #: with that phase's know-how. Loaded from editable markdown — tune the
     #: agent's behaviour by editing text, not code.
     skills: SkillLibrary | None = None
+    #: Optional retrieval knowledge base. When set, the snippets most relevant
+    #: to the actions being ranked are retrieved and appended to the system
+    #: prompt (retrieval-augmented planning). Off by default — leave None for
+    #: unchanged behaviour.
+    kb: "Any | None" = None
+    #: Chunks to retrieve from the KB per rerank.
+    kb_top_k: int = 4
 
-    def _system_prompt(self, phase: Phase | None) -> str:
-        """Base system prompt, augmented with the active phase's playbook."""
-        if self.skills is None or phase is None:
-            return SYSTEM_PROMPT
-        playbook = self.skills.playbook_for_phase(phase.label)
-        if not playbook:
-            return SYSTEM_PROMPT
-        return (
-            f"{SYSTEM_PROMPT}\n\n"
-            f"--- PLAYBOOK FOR THE CURRENT PHASE ({phase.label}) ---\n"
-            f"Apply this methodology when ranking and proposing actions:\n\n"
-            f"{playbook}"
-        )
+    def _system_prompt(self, phase: Phase | None, *, query: str = "") -> str:
+        """Base system prompt, augmented with the phase playbook and, when a KB
+        is configured, the retrieved snippets most relevant to ``query``."""
+        prompt = SYSTEM_PROMPT
+        if self.skills is not None and phase is not None:
+            playbook = self.skills.playbook_for_phase(phase.label)
+            if playbook:
+                prompt = (
+                    f"{prompt}\n\n"
+                    f"--- PLAYBOOK FOR THE CURRENT PHASE ({phase.label}) ---\n"
+                    f"Apply this methodology when ranking and proposing actions:\n\n"
+                    f"{playbook}"
+                )
+        if self.kb is not None and query:
+            try:
+                retrieved = self.kb.context_for(query, k=self.kb_top_k)
+            except Exception:  # retrieval must never break planning
+                retrieved = ""
+            if retrieved:
+                prompt = (
+                    f"{prompt}\n\n"
+                    f"--- RELEVANT KNOWLEDGE (retrieved) ---\n"
+                    f"Reference material that may apply to the current actions:\n\n"
+                    f"{retrieved}"
+                )
+        return prompt
 
     def rerank(
         self,
@@ -112,7 +146,7 @@ class LLMPlanner:
             return candidates
         graph = store.snapshot()
         prompt = render_planner_prompt(graph=graph, candidates=candidates, budget=budget)
-        system = self._system_prompt(dominant_phase(candidates))
+        system = self._system_prompt(dominant_phase(candidates), query=_retrieval_query(candidates))
         try:
             resp = self.llm.chat(
                 [

@@ -788,6 +788,42 @@ def skills(
     console.print("\n[dim]pentagent skills --show <name> to read one in full[/dim]")
 
 
+@app.command()
+def kb(
+    query: str = typer.Argument(None, help="query to retrieve relevant knowledge for"),
+    k: int = typer.Option(5, "--k", help="number of chunks to return"),
+    source: list[str] = typer.Option([], "--source", help="extra reference dir of *.md (repeatable)"),
+    list_: bool = typer.Option(False, "--list", help="list indexed sources and chunk counts"),
+) -> None:
+    """Query the retrieval knowledge base (skills library + optional sources).
+
+    BM25 ranking, fully offline — no API key or vector DB. Use `--source` to
+    index your own reference markdown (write-ups, cheatsheets) alongside the
+    built-in playbooks.
+    """
+    from collections import Counter
+
+    from .rag import KnowledgeBase
+
+    base = KnowledgeBase.default(extra_dirs=list(source))
+    if list_ or not query:
+        by_src: Counter[str] = Counter(c.source for c in base.chunks)
+        console.print(f"[bold]knowledge base[/bold]: {len(base)} chunk(s) across {len(by_src)} source(s)")
+        for src, n in by_src.most_common():
+            console.print(f"  [cyan]{src}[/cyan] [dim]{n} chunk(s)[/dim]")
+        if not query:
+            return
+    hits = base.retrieve(query, k=k)
+    if not hits:
+        console.print(f"[dim]no matches for {query!r}[/dim]")
+        return
+    console.print(f"\n[bold]top {len(hits)} for[/bold] [italic]{query}[/italic]")
+    for chunk, score in hits:
+        console.print(f"\n[green]{score:.2f}[/green] [cyan]{chunk.source}[/cyan] — [bold]{chunk.title}[/bold]")
+        body = chunk.text if len(chunk.text) <= 500 else chunk.text[:500] + " …"
+        console.print(f"[dim]{body}[/dim]")
+
+
 def main() -> None:  # pragma: no cover
     try:
         app()
