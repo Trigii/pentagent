@@ -575,15 +575,19 @@ def report(
 
 
 @app.command()
-def status(session: Path = typer.Argument(..., help="path to a session directory")) -> None:
+def status(
+    session: Path = typer.Argument(..., help="path to a session directory"),
+    html: Path = typer.Option(None, "--html", help="also write a standalone HTML dashboard to this path"),
+) -> None:
     """Print a one-shot dashboard summary of a completed or in-flight session.
 
     Read-only: inspects knowledge.db + audit.jsonl + report artifacts and
     reports overall risk, severity breakdown, tool inventory, phase
     progression, OPTIC receipts, and elapsed time. For a continuously
-    refreshing view of a live run, use `pentagent monitor`.
+    refreshing view of a live run, use `pentagent monitor`. Pass `--html` to
+    also write a shareable, self-contained HTML dashboard.
     """
-    from .reporting.monitor import read_snapshot, render_dashboard
+    from .reporting.monitor import read_snapshot, render_dashboard, render_html
 
     if not session.exists() or not session.is_dir():
         console.print(f"[red]session dir not found: {session}[/red]")
@@ -593,6 +597,9 @@ def status(session: Path = typer.Argument(..., help="path to a session directory
         raise typer.Exit(code=1)
 
     snap = read_snapshot(session, verify_audit=True)
+    if html is not None:
+        html.write_text(render_html(snap), encoding="utf-8")
+        console.print(f"[green]wrote HTML dashboard[/green] → {html}")
     console.print()
     console.print(render_dashboard(snap))
     if not snap.artifacts:
