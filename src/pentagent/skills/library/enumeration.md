@@ -26,6 +26,11 @@ the surface enumeration finds.
    method (GET/POST), and where it lands in the response.
 5. **WAF awareness.** `wafw00f` early; a WAF changes payload strategy and the
    meaning of 403s.
+6. **GraphQL.** When a `/graphql` (or `/api/graphql`, `/query`) endpoint turns
+   up, run `graphql` against it — it POSTs an introspection query and maps the
+   schema. Introspection left on is a finding by itself, and the mutation list
+   it returns is the write-side attack surface to prioritise next. Pass auth
+   `headers` if the endpoint is behind login.
 
 ## Signals worth recording
 - Services with versions (→ CVE enrichment).

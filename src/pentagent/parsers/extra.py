@@ -393,3 +393,101 @@ def parse_dalfox(result: ToolResult, context: dict) -> Observation:
         )
     )
     return obs
+
+
+# -- graphql introspection ------------------------------------------------
+def _graphql_schema(stdout: str) -> dict | None:
+    """Pull ``data.__schema`` out of a GraphQL introspection response.
+
+    Returns the schema dict when introspection is enabled, else ``None``
+    (errors-only response, non-JSON, or a REST endpoint that happened to
+    answer).
+    """
+    text = (stdout or "").strip()
+    if not text or text[0] not in "{[":
+        return None
+    try:
+        doc = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(doc, dict):
+        return None
+    data = doc.get("data")
+    if not isinstance(data, dict):
+        return None
+    schema = data.get("__schema")
+    return schema if isinstance(schema, dict) else None
+
+
+def _graphql_op_fields(schema: dict, op_type_key: str) -> list[str]:
+    """Field names of the query/mutation/subscription root type, if present."""
+    root = schema.get(op_type_key) or {}
+    root_name = root.get("name") if isinstance(root, dict) else None
+    if not root_name:
+        return []
+    for t in schema.get("types") or []:
+        if isinstance(t, dict) and t.get("name") == root_name:
+            return [f.get("name") for f in (t.get("fields") or []) if isinstance(f, dict) and f.get("name")]
+    return []
+
+
+def parse_graphql(result: ToolResult, context: dict) -> Observation:
+    """Turn a GraphQL introspection response into a finding + attack surface.
+
+    When introspection is enabled the schema is information disclosure in its
+    own right; the mutation list is the write-side attack surface, so it is
+    summarised into the finding description. A disabled/guarded endpoint
+    produces no finding.
+    """
+    obs = Observation(raw_excerpt=result.stdout[:4000], source_tool="graphql")
+    schema = _graphql_schema(result.stdout)
+    if schema is None:
+        return obs
+
+    entity_id = context.get("webapp_id") or context.get("endpoint_id") or context.get("entity_id")
+    entity_type = (
+        "WebApp" if context.get("webapp_id")
+        else "Endpoint" if context.get("endpoint_id")
+        else context.get("entity_type", "WebApp")
+    )
+    if entity_id is None:
+        return obs
+
+    queries = _graphql_op_fields(schema, "queryType")
+    mutations = _graphql_op_fields(schema, "mutationType")
+    subscriptions = _graphql_op_fields(schema, "subscriptionType")
+    type_count = len([t for t in (schema.get("types") or []) if isinstance(t, dict)])
+
+    ev = Evidence(raw_excerpt=result.stdout[:2000])
+    obs.evidence.append(ev)
+
+    sample_mut = ", ".join(mutations[:12]) + ("…" if len(mutations) > 12 else "")
+    sample_qry = ", ".join(queries[:12]) + ("…" if len(queries) > 12 else "")
+    desc = (
+        f"GraphQL introspection is enabled, exposing the full schema: "
+        f"{type_count} types, {len(queries)} queries, {len(mutations)} mutations, "
+        f"{len(subscriptions)} subscriptions.\n"
+    )
+    if mutations:
+        desc += f"Mutations (write-side attack surface): {sample_mut}\n"
+    if queries:
+        desc += f"Queries: {sample_qry}"
+
+    obs.findings.append(
+        Finding(
+            kind="graphql-introspection",
+            severity=Severity.medium if mutations else Severity.low,
+            entity_type=entity_type,
+            entity_id=int(entity_id),
+            title="GraphQL introspection enabled",
+            description=desc.strip(),
+            recommendation=(
+                "Disable introspection in production (or gate it behind auth); "
+                "enforce query depth/complexity limits and authorization on every "
+                "mutation and sensitive field."
+            ),
+            source_tool="graphql",
+            confidence=0.95,
+        )
+    )
+    return obs
