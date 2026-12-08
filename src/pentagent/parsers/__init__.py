@@ -44,6 +44,7 @@ _PARSERS: dict[str, ParserFn] = {
     "jscrawl": extra_parser.parse_jscrawl,
     "metasploit": extra_parser.parse_metasploit,
     "dalfox": extra_parser.parse_dalfox,
+    "graphql": extra_parser.parse_graphql,
 }
 
 

@@ -26,6 +26,7 @@ from . import (  # noqa: F401
     jscrawl_tool,
     metasploit_tool,
     dalfox_tool,
+    graphql_tool,
 )
 
 __all__ = [
