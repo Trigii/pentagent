@@ -85,6 +85,10 @@ def _build_single(provider_name: str, provider_cfg: LLMProviderConfig) -> LLMCli
     if provider_name == "local":
         from .local_client import LocalOpenAICompatClient
         return LocalOpenAICompatClient(provider_cfg)
+    from .openai_compat import OpenAICompatClient, is_openai_compatible
+    if is_openai_compatible(provider_name):
+        # DeepSeek and other OpenAI-compatible suites (preset or hand-configured).
+        return OpenAICompatClient(provider_name, provider_cfg)
     raise LLMError(f"unknown LLM provider: {provider_name!r}")
 
 

@@ -14,7 +14,10 @@ from pydantic import BaseModel, Field, field_validator
 
 
 class LLMProviderConfig(BaseModel):
-    model: str
+    # Optional so a preset-backed provider (e.g. deepseek) can be declared with
+    # just its name and inherit the preset's default model; explicit configs
+    # still set it. Clients raise if no model can be resolved.
+    model: str = ""
     api_key_env: str | None = None
     base_url: str | None = None
     max_tokens: int = 4096
