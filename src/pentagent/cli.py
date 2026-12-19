@@ -732,6 +732,31 @@ def list_tools() -> None:
         )
 
 
+@app.command("host-header")
+def host_header(
+    canary: str = typer.Option(None, "--canary", help="attacker host to plant (default: random *.pentagent-oob.test)"),
+) -> None:
+    """Print host-header injection / cache-poisoning probe header sets.
+
+    Shows the candidate request-header sets to send (one per header, plus the
+    X-Forwarded-Host bypass), each carrying a unique canary host. After sending
+    through OPTIC, feed the responses to `pentagent.exploit.hostheader.detect_host_injection`:
+    the canary reflected in a Location or body URL confirms injection, and a
+    cacheable such response escalates to cache poisoning.
+    """
+    from .exploit import hostheader as _hh
+
+    host = canary or _hh.new_host_canary()
+    console.print(f"[green]host-header probes[/green] canary: [bold]{host}[/bold]\n")
+    for s in _hh.host_header_payloads(host):
+        for name, value in s.items():
+            console.print(f"  {name}: {value}")
+    console.print(
+        "\n[dim]look for the canary reflected in a Location header or an absolute "
+        "URL in the body; a cacheable such response = cache poisoning.[/dim]"
+    )
+
+
 @app.command("oob-listen")
 def oob_listen(
     host: str = typer.Option("127.0.0.1", "--host", help="interface to bind"),
