@@ -265,11 +265,19 @@ class Orchestrator:
             )
             self.analyst = Analyst(store=self.store, optic=self.optic, audit=self.audit)
             auth_headers = self.auth.header_pairs() if self.auth.active else None
-            from ..exploit import ActiveExploiter
-            self._exploiter = ActiveExploiter(
-                client=self.optic, sender=self.sender, audit=self.audit,
-                default_scheme=oc.send.default_scheme, auth_headers=auth_headers,
-            )
+            ec = self.settings.exploit
+            if ec.enabled:
+                from ..exploit import ActiveExploiter
+                from ..exploit.payloads import DEFAULT_CLASSES
+                self._exploiter = ActiveExploiter(
+                    client=self.optic, sender=self.sender, audit=self.audit,
+                    default_scheme=oc.send.default_scheme, auth_headers=auth_headers,
+                    classes=tuple(ec.classes) if ec.classes else DEFAULT_CLASSES,
+                    allow_oob=ec.allow_oob,
+                )
+            else:
+                self._exploiter = None
+                logger.info("[yellow]active exploitation disabled[/yellow] (exploit.enabled=false)")
             from ..postexploit import PostExploiter
             self._postexploiter = PostExploiter(
                 client=self.optic, sender=self.sender,
