@@ -164,6 +164,27 @@ optic:
   mcp_url: http://127.0.0.1:8765/mcp     # OPTIC MCP server (http transport)
   stdio_command: optic                   # spawn command (stdio transport)
   stdio_args: ["mcp"]
+  managed:
+    # Embedded/managed OPTIC: one switch spawns and supervises OPTIC as child
+    # processes and auto-connects the client. OPTIC is NOT merged in — it stays
+    # a separate, vendored checkout (a git submodule or a pinned clone) under
+    # optic_path, and pentagent only starts/stops it. The evidence boundary is
+    # unchanged. This is the backend for a future GUI "OPTIC: on" toggle.
+    enabled: false
+    optic_path: ~/Documents/Projects/MCP/optic   # vendored OPTIC checkout (cwd)
+    # python: /path/to/optic/.venv/bin/python     # default: OPTIC's venv if any
+    # Full argv for the launchers. {python} {proxy_host} {proxy_port}
+    # {mcp_host} {mcp_port} are substituted. Wire these to YOUR OPTIC install.
+    # proxy is always supervised; mcp_command is needed only over http transport
+    # (over stdio the MCP SDK spawns `optic mcp` itself).
+    proxy_command: []    # e.g. ["{python}", "-m", "optic.proxy", "--port", "{proxy_port}"]
+    mcp_command: []      # e.g. ["{python}", "-m", "optic.mcp",   "--port", "{mcp_port}"]
+    proxy_host: 127.0.0.1
+    proxy_port: 8080
+    mcp_host: 127.0.0.1
+    mcp_port: 8765
+    startup_timeout_s: 30
+    shutdown_timeout_s: 5
   send:
     # auto_send: "safe"  → only GET/HEAD/OPTIONS auto-send; state-changing
     #                       PoCs are queued in OPTIC for review.
