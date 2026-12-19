@@ -145,17 +145,6 @@ misconfig:
   enabled: true
   cors: true
 
-exploit:
-  # Active, per-endpoint exploitation (the OPTIC PoC mini-loop).
-  enabled: true
-  # Narrow the vuln-class sweep to a subset (default: the built-in set).
-  # classes: ["xss", "sqli", "lfi", "open-redirect", "ssrf"]
-  # Out-of-band probes are confirmed by an external callback (e.g. the SSRF OOB
-  # canary). Set false for programs that exclude blind/OOB testing — no OOB
-  # traffic is then emitted. Direct-impact probes (metadata, file://, loopback)
-  # still run.
-  allow_oob: true
-
 safety:
   per_host_rate_limit_rps: 20
   global_rate_limit_rps: 100

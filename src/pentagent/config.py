@@ -212,21 +212,6 @@ class RagConfig(BaseModel):
     sources: list[str] = Field(default_factory=list)  # extra reference dirs of *.md
 
 
-class ExploitConfig(BaseModel):
-    """Active, per-endpoint exploitation (the OPTIC PoC mini-loop).
-
-    ``enabled`` turns active exploitation on/off wholesale — off leaves recon,
-    passive misconfig and nuclei running but sends no crafted probes.
-    ``classes`` overrides the vuln-class sweep (default: the built-in set);
-    set it to a subset to narrow what is probed. ``allow_oob`` gates
-    out-of-band probes (those confirmed by an external callback, e.g. the SSRF
-    OOB canary): set it ``false`` for programs that exclude blind/OOB testing —
-    no OOB traffic is then emitted."""
-    enabled: bool = True
-    classes: list[str] | None = None
-    allow_oob: bool = True
-
-
 class Settings(BaseModel):
     session: SessionConfig = SessionConfig()
     llm: LLMConfig
@@ -238,7 +223,6 @@ class Settings(BaseModel):
     misconfig: MisconfigConfig = MisconfigConfig()
     auth: AuthConfig = AuthConfig()
     rag: RagConfig = RagConfig()
-    exploit: ExploitConfig = ExploitConfig()
 
     @field_validator("tools", mode="before")
     @classmethod
