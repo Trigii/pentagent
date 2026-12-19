@@ -12,6 +12,15 @@ from .jwt_forge import (
     sign_hs,
     swap_bearer,
 )
+from .session import (
+    SessionCookie,
+    SessionIssue,
+    analyze_session,
+    check_session_fixation,
+    cookie_security_issues,
+    parse_set_cookie,
+    session_findings,
+)
 
 __all__ = [
     "AuthProfile",
@@ -28,4 +37,11 @@ __all__ = [
     "looks_authorized",
     "sign_hs",
     "swap_bearer",
+    "SessionCookie",
+    "SessionIssue",
+    "parse_set_cookie",
+    "cookie_security_issues",
+    "check_session_fixation",
+    "analyze_session",
+    "session_findings",
 ]
