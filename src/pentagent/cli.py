@@ -757,6 +757,136 @@ def host_header(
     )
 
 
+@app.command("oob-listen")
+def oob_listen(
+    host: str = typer.Option("127.0.0.1", "--host", help="interface to bind"),
+    port: int = typer.Option(0, "--port", help="port (0 = ephemeral)"),
+    base_host: str = typer.Option(None, "--base-host", help="domain suffix for <token>.<base> canaries"),
+) -> None:
+    """Run the out-of-band interaction listener to confirm blind SSRF/XXE/RCE.
+
+    Prints a sample canary to embed in a payload, then logs each callback the
+    target makes (correlated by token). Ctrl-C to stop. Bind to a routable
+    interface (or front it with a public forwarder) to catch a remote target.
+    """
+    import time as _time
+
+    from .oob import OOBListener
+
+    lis = OOBListener(host=host, port=port, base_host=base_host).start()
+    sample = lis.new_canary()
+    console.print(f"[green]OOB listener[/green] http://{lis.host}:{lis.port}")
+    console.print(f"  sample canary token: [bold]{sample['token']}[/bold]")
+    console.print(f"  callback URL:  {sample['url']}")
+    console.print(f"  callback host: {sample['host']}")
+    console.print("[dim]waiting for interactions — Ctrl-C to stop[/dim]\n")
+    seen = 0
+    try:
+        while True:
+            _time.sleep(0.5)
+            hits = lis.interactions()
+            for it in hits[seen:]:
+                console.print(
+                    f"[bold red]HIT[/bold red] token={it.token or '?'} "
+                    f"{it.method} {it.path} from {it.remote} (Host: {it.host})"
+                )
+            seen = len(hits)
+    except KeyboardInterrupt:
+        console.print(f"\n[dim]stopped — {seen} interaction(s) recorded[/dim]")
+    finally:
+        lis.stop()
+
+
+@app.command("jwt")
+def jwt_audit_cmd(
+    token: str = typer.Argument(..., help="A JWT, or a file/blob that contains one or more."),
+) -> None:
+    """Statically audit JWT(s) for weak alg, remote-key headers, expiry and
+    leaky claims. Read-only and offline — it decodes the public segments and
+    verifies nothing, sends nothing. Pass a token directly, or a path/blob to
+    scan for every JWT inside it.
+    """
+    from .auth.jwt_audit import audit_jwt, audit_text, decode_jwt
+
+    # Accept a file path, otherwise treat the argument itself as text.
+    blob = token
+    p = Path(token)
+    try:
+        if p.exists() and p.is_file():
+            blob = p.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        pass
+
+    _SEV_COLOUR = {"critical": "red", "high": "red", "medium": "yellow", "low": "cyan", "info": "dim"}
+    results = audit_text(blob)
+    # If the whole argument is itself one token, audit_text may miss a trailing
+    # malformed signature; fall back to a direct audit.
+    if not results and decode_jwt(blob.strip()):
+        issues = audit_jwt(blob.strip())
+        if issues:
+            results = [(blob.strip(), issues)]
+
+    if not results:
+        console.print("[dim]no JWT issues found (not a JWT, or nothing notable).[/dim]")
+        return
+    for tok, issues in results:
+        head = tok[:24] + "…" if len(tok) > 24 else tok
+        console.print(f"\n[bold]{head}[/bold]  ({len(issues)} issue(s))")
+        for i in issues:
+            c = _SEV_COLOUR.get(i.severity, "white")
+            console.print(f"  [{c}]{i.severity.upper():<8}[/{c}] {i.title}")
+            if i.detail:
+                console.print(f"           [dim]{i.detail}[/dim]")
+    console.print()
+
+
+@app.command("jwt-forge")
+def jwt_forge_cmd(
+    token: str = typer.Argument(..., help="A JWT to forge bypass variants from."),
+    secret: list[str] = typer.Option(None, "--secret", help="HS secret(s) to try (repeatable)."),
+    pubkey: Path = typer.Option(None, "--pubkey", help="PEM public key for RS→HS key confusion."),
+    claim: list[str] = typer.Option(None, "--claim", help="Tamper a claim as key=value (repeatable)."),
+) -> None:
+    """Mint JWT verification-bypass variants (alg=none, weak-HMAC, RS→HS key
+    confusion), optionally tampering claims. Prints the forged tokens to replay
+    against the target (as an OPTIC PoC). Produces tokens only — sends nothing.
+    """
+    from .auth.jwt_forge import forge_variants
+
+    claims: dict = {}
+    for c in claim or []:
+        if "=" in c:
+            k, v = c.split("=", 1)
+            # best-effort typing: true/false/int stay useful in claims
+            if v.lower() in ("true", "false"):
+                claims[k] = v.lower() == "true"
+            elif v.lstrip("-").isdigit():
+                claims[k] = int(v)
+            else:
+                claims[k] = v
+    pem = None
+    if pubkey is not None:
+        if not pubkey.exists():
+            console.print(f"[red]pubkey not found: {pubkey}[/red]")
+            raise typer.Exit(code=1)
+        pem = pubkey.read_text(encoding="utf-8")
+
+    variants = forge_variants(token, public_key_pem=pem, secrets=tuple(secret) if secret else None,
+                              claims=claims or None)
+    if not variants:
+        console.print("[dim]not a JWT, or nothing to forge.[/dim]")
+        return
+    if claims:
+        console.print(f"[cyan]tampered claims:[/cyan] {claims}")
+    for label, tok in variants:
+        console.print(f"\n[bold]{label}[/bold]")
+        console.print(f"  {tok}")
+    console.print(
+        f"\n[dim]{len(variants)} variant(s). Swap into Authorization: Bearer and replay "
+        "through OPTIC; a 2xx/authorized response confirms the bypass.[/dim]\n"
+    )
+
+
 def engage_kill_switch(session_dir: Path, filename: str = "STOP") -> Path:
     """Create the sender's kill-switch file in a session dir. The running
     agent's PocSender checks for this file before every send and halts the
